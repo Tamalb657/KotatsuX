@@ -12,6 +12,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.hannesdorfmann.adapterdelegates4.AsyncListDifferDelegationAdapter
 import dagger.hilt.android.AndroidEntryPoint
@@ -33,6 +34,7 @@ class MangaDirectoriesActivity : BaseActivity<ActivityMangaDirectoriesBinding>()
 	OnListItemClickListener<DirectoryConfigModel>, View.OnClickListener {
 
 	private val viewModel: MangaDirectoriesViewModel by viewModels()
+	private var pendingPickMode: PickMode = PickMode.FOLDER
 	private val pickFileTreeLauncher = OpenDocumentTreeHelper(
 		activityResultCaller = this,
 		flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -40,6 +42,13 @@ class MangaDirectoriesActivity : BaseActivity<ActivityMangaDirectoriesBinding>()
 			or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
 	) {
 		if (it != null) viewModel.onCustomDirectoryPicked(it)
+	}
+	private val pickFilesLauncher = registerForActivityResult(
+		ActivityResultContracts.OpenMultipleDocuments(),
+	) { uris ->
+		if (uris.isNotEmpty()) {
+			viewModel.onCustomFilesPicked(uris)
+		}
 	}
 	private val permissionRequestLauncher = registerForActivityResult(
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -50,7 +59,11 @@ class MangaDirectoriesActivity : BaseActivity<ActivityMangaDirectoriesBinding>()
 	) {
 		if (it) {
 			viewModel.updateList()
-			if (!pickFileTreeLauncher.tryLaunch(null)) {
+			val launched = when (pendingPickMode) {
+				PickMode.FOLDER -> pickFileTreeLauncher.tryLaunch(null)
+				PickMode.FILES -> pickFilesLauncher.tryLaunch(SUPPORTED_PICK_MIME_TYPES)
+			}
+			if (!launched) {
 				Snackbar.make(
 					viewBinding.recyclerView, R.string.operation_not_supported, Snackbar.LENGTH_SHORT,
 				).show()
@@ -78,15 +91,47 @@ class MangaDirectoriesActivity : BaseActivity<ActivityMangaDirectoriesBinding>()
 	}
 
 	override fun onItemClick(item: DirectoryConfigModel, view: View) {
-		viewModel.onRemoveClick(item.path)
+		viewModel.onRemoveClick(item)
 	}
 
 	override fun onClick(v: View?) {
-		if (!permissionRequestLauncher.tryLaunch(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
-			Snackbar.make(
-				viewBinding.recyclerView, R.string.operation_not_supported, Snackbar.LENGTH_SHORT,
-			).show()
-		}
+		val options = arrayOf(
+			getString(R.string.add_folder_option),
+			getString(R.string.link_files_no_copy),
+		)
+		MaterialAlertDialogBuilder(this)
+			.setTitle(R.string.directories)
+			.setItems(options) { _, which ->
+				pendingPickMode = if (which == 0) PickMode.FOLDER else PickMode.FILES
+				if (!permissionRequestLauncher.tryLaunch(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+					Snackbar.make(
+						viewBinding.recyclerView, R.string.operation_not_supported, Snackbar.LENGTH_SHORT,
+					).show()
+				}
+			}
+			.setNegativeButton(android.R.string.cancel, null)
+			.show()
+	}
+
+	private enum class PickMode {
+		FOLDER,
+		FILES,
+	}
+
+	companion object {
+
+		private val SUPPORTED_PICK_MIME_TYPES = arrayOf(
+			"application/pdf",
+			"application/epub+zip",
+			"application/vnd.comicbook+zip",
+			"application/x-cbz",
+			"application/zip",
+			"application/vnd.comicbook-rar",
+			"application/x-cbr",
+			"application/vnd.rar",
+			"application/x-rar-compressed",
+			"application/octet-stream",
+		)
 	}
 
 	override fun onApplyWindowInsets(v: View, insets: WindowInsetsCompat): WindowInsetsCompat {

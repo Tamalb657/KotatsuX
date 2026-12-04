@@ -6,6 +6,7 @@ import okio.Path
 import java.io.File
 
 const val URI_SCHEME_ZIP = "file+zip"
+const val URI_SCHEME_RAR = "file+rar"
 const val URI_SCHEME_PDF = "pdf"
 private const val URI_SCHEME_FILE = "file"
 private const val URI_SCHEME_HTTP = "http"
@@ -17,6 +18,8 @@ fun Uri.isZipUri() = scheme.let {
 	it == URI_SCHEME_ZIP || it == URI_SCHEME_LEGACY_CBZ || it == URI_SCHEME_LEGACY_ZIP
 }
 
+fun Uri.isRarUri() = scheme == URI_SCHEME_RAR
+
 fun Uri.isFileUri() = scheme == URI_SCHEME_FILE
 
 fun Uri.isNetworkUri() = scheme.let {
@@ -24,6 +27,12 @@ fun Uri.isNetworkUri() = scheme.let {
 }
 
 fun File.toZipUri(entryPath: String): Uri = "$URI_SCHEME_ZIP://$absolutePath#$entryPath".toUri()
+
+fun File.toRarUri(entryPath: String): Uri = Uri.Builder()
+	.scheme(URI_SCHEME_RAR)
+	.encodedOpaquePart("//${Uri.encode(absolutePath, "/")}")
+	.fragment(entryPath)
+	.build()
 
 fun File.toZipUri(entryPath: Path?): Uri =
 	toZipUri(entryPath?.toString()?.removePrefix(Path.DIRECTORY_SEPARATOR).orEmpty())

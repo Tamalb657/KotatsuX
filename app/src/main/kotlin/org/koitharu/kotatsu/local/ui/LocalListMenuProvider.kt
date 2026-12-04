@@ -6,7 +6,6 @@ import android.view.MenuItem
 import androidx.core.view.MenuProvider
 import androidx.fragment.app.Fragment
 import org.koitharu.kotatsu.R
-import org.koitharu.kotatsu.gallery.ui.GalleryFragment
 import org.koitharu.kotatsu.core.nav.router
 
 class LocalListMenuProvider(
@@ -31,10 +30,7 @@ class LocalListMenuProvider(
 			}
 
 			R.id.action_gallery -> {
-				fragment.parentFragmentManager.beginTransaction()
-					.replace(R.id.container, GalleryFragment())
-					.addToBackStack(null)
-					.commit()
+				fragment.router.openGallery()
 				true
 			}
 

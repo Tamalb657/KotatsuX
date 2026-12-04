@@ -9,6 +9,8 @@ data class DirectoryConfigModel(
     val isDefault: Boolean,
     val isAppPrivate: Boolean,
     val isAccessible: Boolean,
+    val isReadOnly: Boolean = false,
+    val isLinkedFile: Boolean = false,
     val size: Long,
     val available: Long,
 ) : ListModel {

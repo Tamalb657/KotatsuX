@@ -16,13 +16,16 @@ import org.koitharu.kotatsu.core.model.isNsfw
 import org.koitharu.kotatsu.core.parser.MangaRepository
 import org.koitharu.kotatsu.core.prefs.AppSettings
 import org.koitharu.kotatsu.core.util.AlphanumComparator
+import org.koitharu.kotatsu.core.util.MimeTypes
 import org.koitharu.kotatsu.core.util.ext.deleteAwait
+import org.koitharu.kotatsu.core.util.ext.isImage
 import org.koitharu.kotatsu.core.util.ext.printStackTraceDebug
 import org.koitharu.kotatsu.core.util.ext.takeIfWriteable
 import org.koitharu.kotatsu.core.util.ext.withChildren
 import org.koitharu.kotatsu.local.data.index.LocalMangaIndex
 import org.koitharu.kotatsu.local.data.input.LocalMangaParser
 import org.koitharu.kotatsu.local.data.output.LocalMangaOutput
+import org.koitharu.kotatsu.local.data.output.LocalMangaOutput.Companion.ENTRY_NAME_INDEX
 import org.koitharu.kotatsu.local.data.output.LocalMangaUtil
 import org.koitharu.kotatsu.local.domain.MangaLock
 import org.koitharu.kotatsu.local.domain.model.LocalManga
@@ -143,6 +146,9 @@ class LocalMangaRepository @Inject constructor(
 		val file = manga.url.toUri().toFile()
 		val result = file.deleteAwait()
 		if (result) {
+			if (file in settings.userSpecifiedMangaFiles) {
+				settings.userSpecifiedMangaFiles -= file
+			}
 			localMangaIndex.delete(manga.id)
 			localStorageChanges.emit(null)
 		}
@@ -253,13 +259,79 @@ class LocalMangaRepository @Inject constructor(
 
 	private suspend fun getRawList(): ArrayList<LocalManga> = getRawListAsFlow().toCollection(ArrayList())
 
-	private suspend fun getAllFiles() = storageManager.getReadableDirs()
-		.asSequence()
-		.flatMap { dir ->
-			dir.withChildren { children -> children.filterNot { it.isHidden || it.shouldSkip() }.toList() }
-		}
+	private suspend fun getAllFiles(): Sequence<File> = collectLocalMangaFiles(
+		roots = storageManager.getReadableDirs(),
+		linkedFiles = settings.userSpecifiedMangaFiles,
+	)
 
 	private fun Collection<LocalManga>.unwrap(): List<Manga> = map { it.manga }
 
-	private fun File.shouldSkip(): Boolean = isDirectory && File(this, FILENAME_SKIP).exists()
+	companion object {
+
+		private const val MAX_SCAN_DEPTH = 3
+
+		internal fun collectLocalMangaFiles(
+			roots: Iterable<File>,
+			linkedFiles: Iterable<File>,
+		): Sequence<File> {
+			val seen = HashSet<String>()
+			val collected = ArrayList<File>()
+
+			fun addUnique(file: File) {
+				val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+				if (seen.add(key)) {
+					collected += file
+				}
+			}
+
+			fun isMangaFolder(dir: File): Boolean {
+				if (File(dir, ENTRY_NAME_INDEX).isFile) {
+					return true
+				}
+				val children = dir.listFiles() ?: return false
+				return children.any { child ->
+					child.isFile && !child.isHidden && hasImageExtension(child.name)
+				}
+			}
+
+			fun File.shouldSkipDir(): Boolean = isDirectory && (
+				name.startsWith('.') ||
+					name == LocalStorageManager.CUSTOM_CACHE_DIR_NAME ||
+					File(this, FILENAME_SKIP).exists()
+				)
+
+			fun collectFromDir(dir: File, depth: Int) {
+				val children = dir.withChildren { list ->
+					list.filterNot { it.isHidden || it.name.startsWith('.') || it.shouldSkipDir() }.toList()
+				}
+				for (child in children) {
+					when {
+						child.isFile -> {
+							if (child.isSupportedLocalArchive) {
+								addUnique(child)
+							}
+						}
+
+						child.isDirectory -> {
+							if (isMangaFolder(child) || depth >= MAX_SCAN_DEPTH) {
+								addUnique(child)
+							} else {
+								collectFromDir(child, depth + 1)
+							}
+						}
+					}
+				}
+			}
+
+			for (dir in roots) {
+				collectFromDir(dir, depth = 0)
+			}
+			for (linkedFile in linkedFiles) {
+				if (linkedFile.isFile && linkedFile.canRead() && linkedFile.isSupportedLocalArchive) {
+					addUnique(linkedFile)
+				}
+			}
+			return collected.asSequence()
+		}
+	}
 }

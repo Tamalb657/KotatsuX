@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import okio.FileSystem
 import okio.Path.Companion.toOkioPath
+import org.koitharu.kotatsu.local.data.LocalStorageManager
 import java.io.File
 import java.io.FileOutputStream
 import coil3.Uri as CoilUri
@@ -28,6 +29,7 @@ import coil3.Uri as CoilUri
 class PdfPageFetcher(
 	private val uri: Uri,
 	private val options: Options,
+	private val storageManager: LocalStorageManager,
 ) : Fetcher {
 
 	override suspend fun fetch(): FetchResult = runInterruptible(Dispatchers.IO) {
@@ -48,11 +50,13 @@ class PdfPageFetcher(
 			}
 		}
 		try {
-			// encode into a small cache file that gets reused (and overwritten) on every load
-			val cacheFile = File(options.context.cacheDir, pdfCacheName(file, pageIndex))
+			// encode into a small cache file inside the active cache root
+			val cacheDir = storageManager.getCacheSubDir(LocalStorageManager.PDF_CACHE_DIR_NAME)
+			val cacheFile = File(cacheDir, pdfCacheName(file, pageIndex))
 			FileOutputStream(cacheFile).use { out ->
 				bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
 			}
+			pruneCacheDir(cacheDir)
 			SourceFetchResult(
 				source = ImageSource(cacheFile.toOkioPath(), FileSystem.SYSTEM),
 				mimeType = "image/jpeg",
@@ -63,6 +67,15 @@ class PdfPageFetcher(
 		}
 	}
 
+	private fun pruneCacheDir(cacheDir: File) {
+		val files = cacheDir.listFiles() ?: return
+		if (files.size > MAX_CACHED_PAGES) {
+			files.sortedByDescending { it.lastModified() }
+				.drop(MAX_CACHED_PAGES)
+				.forEach { it.delete() }
+		}
+	}
+
 	private fun pdfCacheName(file: File, pageIndex: Int): String {
 		val key = file.longHashCode()
 		return "kotatsu_pdf_%s_%d.jpg".format(java.util.Locale.ROOT, java.lang.Long.toHexString(key), pageIndex)
@@ -70,19 +83,25 @@ class PdfPageFetcher(
 
 	private fun File.longHashCode(): Long = absolutePath.hashCode().toLong() * 31 + length()
 
-	class Factory : Fetcher.Factory<CoilUri> {
+	class Factory(
+		private val storageManager: LocalStorageManager,
+	) : Fetcher.Factory<CoilUri> {
 
 		override fun create(
 			data: CoilUri,
 			options: Options,
-		imageLoader: ImageLoader,
+			imageLoader: ImageLoader,
 		): Fetcher? {
 			val androidUri = data.toAndroidUri()
 			return if (androidUri.scheme == "pdf") {
-				PdfPageFetcher(androidUri, options)
+				PdfPageFetcher(androidUri, options, storageManager)
 			} else {
 				null
 			}
 		}
+	}
+
+	private companion object {
+		const val MAX_CACHED_PAGES = 40
 	}
 }

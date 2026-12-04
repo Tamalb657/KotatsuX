@@ -1,6 +1,8 @@
 package org.koitharu.kotatsu.settings
 
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
@@ -21,6 +23,7 @@ import org.koitharu.kotatsu.core.os.OpenDocumentTreeHelper
 import org.koitharu.kotatsu.core.prefs.AppSettings
 import org.koitharu.kotatsu.core.prefs.DownloadFormat
 import org.koitharu.kotatsu.core.ui.BasePreferenceFragment
+import org.koitharu.kotatsu.core.util.FileSize
 import org.koitharu.kotatsu.core.util.ext.getQuantityStringSafe
 import org.koitharu.kotatsu.core.util.ext.observe
 import org.koitharu.kotatsu.core.util.ext.observeEvent
@@ -29,9 +32,11 @@ import org.koitharu.kotatsu.core.util.ext.setDefaultValueCompat
 import org.koitharu.kotatsu.core.util.ext.tryLaunch
 import org.koitharu.kotatsu.core.util.ext.viewLifecycleScope
 import org.koitharu.kotatsu.local.data.LocalStorageManager
+import org.koitharu.kotatsu.main.ui.MainActivity
 import org.koitharu.kotatsu.parsers.util.names
 import org.koitharu.kotatsu.settings.userdata.storage.StorageUsagePreference
 import javax.inject.Inject
+import kotlin.system.exitProcess
 
 @AndroidEntryPoint
 class DownloadsSettingsFragment :
@@ -63,11 +68,18 @@ class DownloadsSettingsFragment :
 		findPreference<Preference>(AppSettings.KEY_LOCAL_MANGA_DIRS)?.bindDirectoriesCount()
 		findPreference<Preference>(AppSettings.KEY_PAGES_SAVE_DIR)?.bindPagesDirectory()
 		findPreference<Preference>(AppSettings.KEY_EDITOR_SAVE_DIR)?.bindEditorDirectory()
+		findPreference<Preference>(AppSettings.KEY_CACHE_STORAGE)?.bindCacheStorageName()
 		viewModel.onError.observeEvent(viewLifecycleOwner, SnackbarErrorObserver(listView, this))
 		findPreference<StorageUsagePreference>(AppSettings.KEY_STORAGE_USAGE)?.let { pref ->
 			viewModel.storageUsage.observe(viewLifecycleOwner, pref)
 		}
 		settings.subscribe(this)
+	}
+
+	override fun onResume() {
+		super.onResume()
+		findPreference<Preference>(AppSettings.KEY_CACHE_STORAGE)?.bindCacheStorageName()
+		viewModel.refresh()
 	}
 
 	override fun onDestroyView() {
@@ -79,10 +91,18 @@ class DownloadsSettingsFragment :
 		when (key) {
 			AppSettings.KEY_LOCAL_STORAGE -> {
 				findPreference<Preference>(key)?.bindStorageName()
+				viewModel.refresh()
 			}
 
 			AppSettings.KEY_LOCAL_MANGA_DIRS -> {
 				findPreference<Preference>(key)?.bindDirectoriesCount()
+				viewModel.refresh()
+			}
+
+			AppSettings.KEY_CACHE_STORAGE -> {
+				findPreference<Preference>(key)?.bindCacheStorageName()
+				viewModel.refresh()
+				showCacheRestartSnackbar()
 			}
 
 			AppSettings.KEY_PAGES_SAVE_DIR -> {
@@ -104,6 +124,11 @@ class DownloadsSettingsFragment :
 
 			AppSettings.KEY_LOCAL_MANGA_DIRS -> {
 				router.openDirectoriesSettings()
+				true
+			}
+
+			AppSettings.KEY_CACHE_STORAGE -> {
+				router.showCacheDirectorySelectDialog()
 				true
 			}
 
@@ -162,6 +187,34 @@ class DownloadsSettingsFragment :
 				getString(R.string.not_available)
 			}
 		}
+	}
+
+	private fun Preference.bindCacheStorageName() {
+		viewLifecycleScope.launch {
+			val ctx = this@bindCacheStorageName.context
+			summary = withContext(Dispatchers.IO) {
+				if (storageManager.isConfiguredCacheDirUnavailable()) {
+					ctx.getString(R.string.cache_location_unavailable_fallback)
+				} else {
+					val root = storageManager.getCacheRootDir()
+					val name = storageManager.getCacheDisplayName(root, isFullPath = true)
+					val freeSpace = FileSize.BYTES.format(ctx, storageManager.getAvailableBytes(root))
+					ctx.getString(R.string.free_space_path_pattern, freeSpace, name)
+				}
+			}
+		}
+	}
+
+	private fun showCacheRestartSnackbar() {
+		val view = listView ?: return
+		Snackbar.make(view, R.string.cache_location_changed_restart, Snackbar.LENGTH_INDEFINITE)
+			.setAction(R.string.restart_action) {
+				val ctx = context?.applicationContext ?: return@setAction
+				val intent = Intent.makeRestartActivityTask(ComponentName(ctx, MainActivity::class.java))
+				ctx.startActivity(intent)
+				exitProcess(0)
+			}
+			.show()
 	}
 
 	private fun Preference.bindDirectoriesCount() {

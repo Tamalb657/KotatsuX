@@ -23,10 +23,11 @@ import java.io.File
 
 class LocalMangaDirOutput(
 	rootFile: File,
-	manga: Manga,
+	private val manga: Manga,
 ) : LocalMangaOutput(rootFile) {
 
 	private val chaptersOutput = HashMap<MangaChapter, ZipOutput>()
+	private val chapterPageCounts = HashMap<MangaChapter, Int>()
 	private val index = MangaIndex(File(rootFile, ENTRY_NAME_INDEX).takeIfReadable()?.readText())
 	private val mutex = Mutex()
 
@@ -68,22 +69,25 @@ class LocalMangaDirOutput(
 			runInterruptible(Dispatchers.IO) {
 				output.put(name, file)
 			}
+			chapterPageCounts[chapter.value] = (chapterPageCounts[chapter.value] ?: 0) + 1
 			index.addChapter(chapter, chapterFileName(chapter))
 		}
 
 	override suspend fun flushChapter(chapter: MangaChapter): Boolean = mutex.withLock {
 		val output = chaptersOutput.remove(chapter) ?: return@withLock false
-		output.flushAndFinish()
+		val pages = chapterPageCounts.remove(chapter)
+		output.flushAndFinish(chapter, pages)
 		flushIndex()
 		true
 	}
 
 	override suspend fun finish() = mutex.withLock {
 		flushIndex()
-		for (output in chaptersOutput.values) {
-			output.flushAndFinish()
+		for ((chapter, output) in chaptersOutput) {
+			output.flushAndFinish(chapter, chapterPageCounts.remove(chapter))
 		}
 		chaptersOutput.clear()
+		chapterPageCounts.clear()
 	}
 
 	override suspend fun cleanup() = mutex.withLock {
@@ -124,8 +128,16 @@ class LocalMangaDirOutput(
 		index.setFrom(newIndex)
 	}
 
-	private suspend fun ZipOutput.flushAndFinish() = runInterruptible(Dispatchers.IO) {
+	private suspend fun ZipOutput.flushAndFinish(
+		chapter: MangaChapter,
+		pageCount: Int?,
+	) = runInterruptible(Dispatchers.IO) {
 		val e: Throwable? = try {
+			val infoManga = index.getMangaInfo() ?: manga
+			put(
+				ComicInfoMetadata.ENTRY_NAME,
+				ComicInfoMetadata.buildXml(infoManga, chapter = chapter, pageCount = pageCount),
+			)
 			finish()
 			null
 		} catch (e: Throwable) {
@@ -172,6 +184,10 @@ class LocalMangaDirOutput(
 
 	private suspend fun flushIndex() = runInterruptible(Dispatchers.IO) {
 		File(rootFile, ENTRY_NAME_INDEX).writeText(index.toString())
+		val infoManga = index.getMangaInfo() ?: manga
+		File(rootFile, ComicInfoMetadata.ENTRY_NAME).writeText(
+			ComicInfoMetadata.buildXml(infoManga),
+		)
 	}
 
 	companion object {

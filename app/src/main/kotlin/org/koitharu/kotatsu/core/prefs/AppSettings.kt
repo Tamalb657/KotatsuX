@@ -72,11 +72,11 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 		get() {
 			val raw = prefs.getString(KEY_NAV_MAIN, null)?.split(',')
 			return if (raw.isNullOrEmpty()) {
-				withGalleryTab(
-					listOf(NavItem.HISTORY, NavItem.FAVORITES, NavItem.EXPLORE, NavItem.SOURCES, NavItem.GALLERY, NavItem.FEED),
-				)
+				listOf(NavItem.HISTORY, NavItem.FAVORITES, NavItem.EXPLORE, NavItem.SOURCES, NavItem.FEED)
 			} else {
-				withGalleryTab(withSourcesTab(raw.mapNotNull { x -> NavItem.entries.find(x) }.ifEmpty { listOf(NavItem.EXPLORE) }))
+				migrateGalleryToFeedTab(
+					withSourcesTab(raw.mapNotNull { x -> NavItem.entries.find(x) }.ifEmpty { listOf(NavItem.EXPLORE) }),
+				)
 			}
 		}
 		set(value) {
@@ -423,6 +423,16 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 			prefs.edit { putStringSet(KEY_LOCAL_MANGA_DIRS, set) }
 		}
 
+	var userSpecifiedMangaFiles: Set<File>
+		get() {
+			val set = prefs.getStringSet(KEY_LOCAL_MANGA_FILES, emptySet()).orEmpty()
+			return set.mapNotNullToSet { File(it).takeIf { f -> f.isFile && f.canRead() } }
+		}
+		set(value) {
+			val set = value.mapToSet { it.absolutePath }
+			prefs.edit { putStringSet(KEY_LOCAL_MANGA_FILES, set) }
+		}
+
 	var mangaStorageDir: File?
 		get() = prefs.getString(KEY_LOCAL_STORAGE, null)?.let {
 			File(it)
@@ -437,6 +447,23 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 				}
 				putString(KEY_LOCAL_STORAGE, value.path)
 			}
+		}
+
+	var cacheStorageDir: File?
+		get() = prefs.getString(KEY_CACHE_STORAGE, null)?.let(::File)
+		set(value) = prefs.edit {
+			if (value == null) {
+				remove(KEY_CACHE_STORAGE)
+			} else {
+				putString(KEY_CACHE_STORAGE, value.absolutePath)
+			}
+		}
+
+	var pagesCacheMaxSizeMb: Int
+		get() = prefs.getString(KEY_PAGES_CACHE_MAX_SIZE, null)?.toIntOrNull()
+			?.coerceIn(25, 2048) ?: DEFAULT_PAGES_CACHE_SIZE_MB
+		set(value) = prefs.edit {
+			putString(KEY_PAGES_CACHE_MAX_SIZE, value.coerceIn(25, 2048).toString())
 		}
 
 	var allowDownloadOnMeteredNetwork: TriStateOption
@@ -592,28 +619,23 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 	}
 
 	/**
-	 * Offers the Gallery tab next to the local comics tab, once. Same rules as
-	 * [withSourcesTab]: only when the bar has room and only if the user has not
-	 * removed it again.
+	 * Gallery moved into the Explore/Source quick-actions header, so restore the Feed tab
+	 * once for existing installs that had Gallery taking its slot in the bottom bar.
 	 */
-	private fun withGalleryTab(items: List<NavItem>): List<NavItem> {
-		if (prefs.getBoolean(KEY_NAV_GALLERY_OFFERED, false)) {
+	private fun migrateGalleryToFeedTab(items: List<NavItem>): List<NavItem> {
+		if (prefs.getBoolean(KEY_NAV_FEED_RESTORED, false)) {
 			return items
 		}
-		prefs.edit { putBoolean(KEY_NAV_GALLERY_OFFERED, true) }
-		// the bar can hold six items in total, so the gallery may take the last slot
-		if (NavItem.GALLERY in items || items.size >= 6) {
+		prefs.edit { putBoolean(KEY_NAV_FEED_RESTORED, true) }
+		val galleryIndex = items.indexOf(NavItem.GALLERY)
+		if (galleryIndex < 0) {
 			return items
 		}
-		val index = items.indexOf(NavItem.LOCAL)
-		val feedIndex = items.indexOf(NavItem.FEED)
-		val insertAt = when {
-			index >= 0 -> index + 1
-			feedIndex >= 0 -> feedIndex
-			else -> items.size
-		}
-		val updated = items.toMutableList().apply {
-			add(insertAt, NavItem.GALLERY)
+		val updated = items.toMutableList()
+		if (NavItem.FEED in updated) {
+			updated.removeAt(galleryIndex)
+		} else {
+			updated[galleryIndex] = NavItem.FEED
 		}
 		mainNavItems = updated
 		return updated
@@ -699,6 +721,9 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 
 	val isAutoLocalChaptersCleanupEnabled: Boolean
 		get() = prefs.getBoolean(KEY_CHAPTERS_CLEAR_AUTO, false)
+
+	val isAutoPagesCacheClearEnabled: Boolean
+		get() = prefs.getBoolean(KEY_PAGES_CACHE_CLEAR_AUTO, false)
 
 	fun isPagesCropEnabled(mode: ReaderMode): Boolean {
 		val rawValue = prefs.getStringSet(KEY_READER_CROP, emptySet())
@@ -882,7 +907,12 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 		const val KEY_THEME_AMOLED = "amoled_theme"
 		const val KEY_OFFLINE_DISABLED = "no_offline"
 		const val KEY_PAGES_CACHE_CLEAR = "pages_cache_clear"
+		const val KEY_PAGES_CACHE_CLEAR_AUTO = "pages_cache_clear_auto"
+		const val KEY_PAGES_CACHE_MAX_SIZE = "pages_cache_max_size"
+		const val KEY_ALL_CACHE_CLEAR = "all_cache_clear"
+		const val KEY_CACHE_STORAGE = "cache_storage"
 		const val KEY_HTTP_CACHE_CLEAR = "http_cache_clear"
+		const val DEFAULT_PAGES_CACHE_SIZE_MB = 200
 		const val KEY_COOKIES_CLEAR = "cookies_clear"
 		const val KEY_CHAPTERS_CLEAR = "chapters_clear"
 		const val KEY_CHAPTERS_CLEAR_AUTO = "chapters_clear_auto"
@@ -991,7 +1021,7 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 		const val TIP_ERASE_TUTORIAL = "erase_tutorial"
 		const val TIP_DISCOVER_DISMISS = "discover_dismiss"
 		private const val KEY_NAV_SOURCES_OFFERED = "nav_sources_offered"
-		private const val KEY_NAV_GALLERY_OFFERED = "nav_gallery_offered"
+		private const val KEY_NAV_FEED_RESTORED = "nav_feed_restored"
 		private const val NAV_ITEMS_ALWAYS_FIT = 5
 		const val KEY_PREFETCH_CONTENT = "prefetch_content"
 		const val KEY_APP_LOCALE = "app_locale"
@@ -1011,6 +1041,7 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
 		const val KEY_PROXY_PASSWORD = "proxy_password"
 		const val KEY_IMAGES_PROXY = "images_proxy_2"
 		const val KEY_LOCAL_MANGA_DIRS = "local_manga_dirs"
+		const val KEY_LOCAL_MANGA_FILES = "local_manga_files"
 		const val KEY_DISABLE_NSFW = "no_nsfw"
 		const val KEY_RELATED_MANGA = "related_manga"
 		const val KEY_NAV_MAIN = "nav_main"

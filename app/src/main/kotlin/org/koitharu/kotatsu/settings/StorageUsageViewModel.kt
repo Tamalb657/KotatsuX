@@ -3,8 +3,10 @@ package org.koitharu.kotatsu.settings
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.plus
@@ -19,10 +21,20 @@ class StorageUsageViewModel @Inject constructor(
     private val storageManager: LocalStorageManager,
 ) : BaseViewModel() {
 
-    val storageUsage: StateFlow<StorageUsage?> = flow {
-        emit(loadStorageUsage())
-    }.withErrorHandling()
+    private val refreshTrigger = MutableStateFlow(0)
+
+    val storageUsage: StateFlow<StorageUsage?> = refreshTrigger
+        .flatMapLatest {
+            flow {
+                emit(loadStorageUsage())
+            }
+        }
+        .withErrorHandling()
         .stateIn(viewModelScope + Dispatchers.Default, SharingStarted.WhileSubscribed(1000), null)
+
+    fun refresh() {
+        refreshTrigger.value++
+    }
 
     private suspend fun loadStorageUsage(): StorageUsage {
         val pagesCacheSize = storageManager.computeCacheSize(CacheDir.PAGES)

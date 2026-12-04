@@ -12,6 +12,7 @@ data class DirectoryModel(
 	val isRemovable: Boolean,
 	val isChecked: Boolean,
 	val isAvailable: Boolean,
+	val subtitle: String? = null,
 ) : ListModel {
 
 	override fun areItemsTheSame(other: ListModel): Boolean {

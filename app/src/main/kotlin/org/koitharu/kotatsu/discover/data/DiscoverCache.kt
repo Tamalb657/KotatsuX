@@ -1,7 +1,5 @@
 package org.koitharu.kotatsu.discover.data
 
-import android.content.Context
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.Serializable
@@ -9,6 +7,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.koitharu.kotatsu.core.model.MangaSource
 import org.koitharu.kotatsu.core.util.ext.printStackTraceDebug
+import org.koitharu.kotatsu.local.data.LocalStorageManager
 import org.koitharu.kotatsu.parsers.model.ContentRating
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaState
@@ -26,14 +25,20 @@ import javax.inject.Singleton
  */
 @Singleton
 class DiscoverCache @Inject constructor(
-	@ApplicationContext context: Context,
+	private val storageManager: LocalStorageManager,
 ) {
 
 	class Entry(val manga: List<Manga>, val savedAt: Long)
 
-	private val directory = File(context.cacheDir, "discover")
+	private val directory: File
+		get() = storageManager.getCacheSubDir(LocalStorageManager.DISCOVER_CACHE_DIR_NAME)
 	private val memory = ConcurrentHashMap<String, Entry>()
 	private val json = Json { ignoreUnknownKeys = true }
+
+	fun clear() {
+		memory.clear()
+		runCatching { directory.deleteRecursively() }
+	}
 
 	suspend fun get(key: String): Entry? {
 		memory[key]?.let { return it }

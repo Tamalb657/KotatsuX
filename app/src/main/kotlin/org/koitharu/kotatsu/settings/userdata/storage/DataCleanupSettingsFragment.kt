@@ -31,6 +31,7 @@ class DataCleanupSettingsFragment : BasePreferenceFragment(R.string.data_removal
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        findPreference<Preference>(AppSettings.KEY_ALL_CACHE_CLEAR)?.bindBytesSizeSummary(viewModel.allCacheSize)
         findPreference<Preference>(AppSettings.KEY_PAGES_CACHE_CLEAR)?.bindBytesSizeSummary(checkNotNull(viewModel.cacheSizes[CacheDir.PAGES]))
         findPreference<Preference>(AppSettings.KEY_THUMBS_CACHE_CLEAR)?.bindBytesSizeSummary(checkNotNull(viewModel.cacheSizes[CacheDir.THUMBS]))
         findPreference<Preference>(AppSettings.KEY_HTTP_CACHE_CLEAR)?.bindBytesSizeSummary(viewModel.httpCacheSize)
@@ -73,6 +74,11 @@ class DataCleanupSettingsFragment : BasePreferenceFragment(R.string.data_removal
 
         AppSettings.KEY_SEARCH_HISTORY_CLEAR -> {
             clearSearchHistory()
+            true
+        }
+
+        AppSettings.KEY_ALL_CACHE_CLEAR -> {
+            viewModel.clearAllCache()
             true
         }
 

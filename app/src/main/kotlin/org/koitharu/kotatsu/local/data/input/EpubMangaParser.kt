@@ -1,21 +1,23 @@
 package org.koitharu.kotatsu.local.data.input
 
-import android.util.Xml
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.koitharu.kotatsu.core.model.LocalMangaSource
 import org.koitharu.kotatsu.core.util.MimeTypes
+import org.koitharu.kotatsu.core.util.ext.isHttpUrl
 import org.koitharu.kotatsu.core.util.ext.isImage
 import org.koitharu.kotatsu.core.util.ext.toZipUri
 import org.koitharu.kotatsu.local.domain.model.LocalManga
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaChapter
 import org.koitharu.kotatsu.parsers.model.MangaPage
+import org.koitharu.kotatsu.parsers.model.MangaTag
 import org.koitharu.kotatsu.parsers.util.longHashCode
 import org.koitharu.kotatsu.parsers.util.runCatchingCancellable
 import org.koitharu.kotatsu.parsers.util.toTitleCase
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 import java.io.File
 import java.net.URLDecoder
 import java.util.zip.ZipFile
@@ -66,13 +68,22 @@ class EpubMangaParser(private val file: File) {
 		val info = ZipFile(file).use { zip ->
 			readPackage(zip)
 		}
-		val title = info.title?.ifBlank { null } ?: file.name.removeSuffix(".epub").replace('_', ' ').toTitleCase()
+		val title = info.title?.ifBlank { null }
+			?: file.name.removeSuffix(".epub").removeSuffix(".EPUB").replace('_', ' ').toTitleCase()
 		val coverUrl = info.coverEntry ?: info.chapters.firstOrNull()?.pages?.firstOrNull()
+		val publicUrl = info.sourceUrl?.takeIf { it.isHttpUrl() } ?: file.toUri().toString()
+		val tags = info.tags.mapTo(LinkedHashSet()) { tagTitle ->
+			MangaTag(
+				title = tagTitle.toTitleCase(),
+				key = tagTitle.lowercase(),
+				source = LocalMangaSource,
+			)
+		}
 		val manga = Manga(
 			id = file.absolutePath.longHashCode(),
 			title = title,
 			url = file.toUri().toString(),
-			publicUrl = file.toUri().toString(),
+			publicUrl = publicUrl,
 			source = LocalMangaSource,
 			coverUrl = coverUrl?.let { file.toZipUri(it).toString() },
 			chapters = if (withDetails) {
@@ -97,11 +108,11 @@ class EpubMangaParser(private val file: File) {
 			altTitles = emptySet(),
 			rating = -1f,
 			contentRating = null,
-			tags = emptySet(),
+			tags = tags,
 			state = null,
-			authors = info.author?.let { setOf(it) } ?: emptySet(),
+			authors = info.authors,
 			largeCoverUrl = null,
-			description = null,
+			description = info.description,
 		)
 		return LocalManga(manga, file)
 	}
@@ -111,13 +122,21 @@ class EpubMangaParser(private val file: File) {
 		return if (opfPath != null) {
 			parseOpf(zip, opfPath)
 		} else {
-			fallbackPackage(zip) ?: PackageInfo(title = null, author = null, coverEntry = null, chapters = emptyList())
+			fallbackPackage(zip) ?: PackageInfo(
+				title = null,
+				authors = emptySet(),
+				tags = emptySet(),
+				description = null,
+				sourceUrl = null,
+				coverEntry = null,
+				chapters = emptyList(),
+			)
 		}
 	}
 
 	private fun findOpfPath(zip: ZipFile): String? = runCatchingCancellable {
 		zip.getInputStream(zip.getEntry("META-INF/container.xml")).use { input ->
-			val parser = Xml.newPullParser()
+			val parser = newXmlParser()
 			parser.setInput(input, null)
 			while (parser.next() != XmlPullParser.END_DOCUMENT) {
 				if (parser.eventType == XmlPullParser.START_TAG && parser.name == "rootfile") {
@@ -136,53 +155,89 @@ class EpubMangaParser(private val file: File) {
 			val items = LinkedHashMap<String, OpfItem>()
 			val spine = ArrayList<String>()
 			var title: String? = null
-			var author: String? = null
+			val authors = LinkedHashSet<String>()
+			val tags = LinkedHashSet<String>()
+			var description: String? = null
+			var sourceUrl: String? = null
 			var coverItemHref: String? = null
 			var coverMetaId: String? = null
 			zf.getInputStream(entry).use { input ->
-				val parser = Xml.newPullParser()
+				val parser = newXmlParser()
 				parser.setInput(input, null)
-				var inTitle = false
-				var inCreator = false
+				var activeTag: String? = null
+				val textBuf = StringBuilder()
 				while (parser.next() != XmlPullParser.END_DOCUMENT) {
 					when (parser.eventType) {
-						XmlPullParser.START_TAG -> when (parser.name) {
-							"title" -> inTitle = true
-							"creator" -> inCreator = true
-							"item" -> {
-								val id = parser.getAttributeValue(null, "id")
-								val href = parser.getAttributeValue(null, "href")
-								if (id != null && href != null) {
-									items[id] = OpfItem(
-										href = resolveRelative(opfDir, href),
-										mediaType = parser.getAttributeValue(null, "media-type").orEmpty(),
-										properties = parser.getAttributeValue(null, "properties").orEmpty(),
-									)
+						XmlPullParser.START_TAG -> {
+							val localName = parser.name?.substringAfter(':').orEmpty()
+							when (localName) {
+								"title", "creator", "subject", "description", "source" -> {
+									activeTag = localName
+									textBuf.setLength(0)
 								}
-							}
 
-							"itemref" -> {
-								val idref = parser.getAttributeValue(null, "idref")
-								if (idref != null) {
-									spine += idref
+								"item" -> {
+									val id = parser.getAttributeValue(null, "id")
+									val href = parser.getAttributeValue(null, "href")
+									if (id != null && href != null) {
+										items[id] = OpfItem(
+											href = resolveRelative(opfDir, href),
+											mediaType = parser.getAttributeValue(null, "media-type").orEmpty(),
+											properties = parser.getAttributeValue(null, "properties").orEmpty(),
+										)
+									}
 								}
-							}
 
-							"meta" -> {
-								if (parser.getAttributeValue(null, "name") == "cover") {
-									coverMetaId = parser.getAttributeValue(null, "content")
+								"itemref" -> {
+									val idref = parser.getAttributeValue(null, "idref")
+									if (idref != null) {
+										spine += idref
+									}
+								}
+
+								"meta" -> {
+									val metaName = parser.getAttributeValue(null, "name")
+									val metaContent = parser.getAttributeValue(null, "content")
+									when (metaName) {
+										"cover" -> coverMetaId = metaContent
+										"kotatsux:source_url" -> if (sourceUrl == null && !metaContent.isNullOrBlank()) {
+											sourceUrl = metaContent.trim()
+										}
+									}
 								}
 							}
 						}
 
-						XmlPullParser.TEXT -> when {
-							inTitle -> title = parser.text?.trim()?.takeUnless { it.isEmpty() }
-							inCreator -> author = parser.text?.trim()?.takeUnless { it.isEmpty() }
+						XmlPullParser.TEXT -> {
+							if (activeTag != null) {
+								textBuf.append(parser.text)
+							}
 						}
 
-						XmlPullParser.END_TAG -> when (parser.name) {
-							"title" -> inTitle = false
-							"creator" -> inCreator = false
+						XmlPullParser.END_TAG -> {
+							val localName = parser.name?.substringAfter(':').orEmpty()
+							if (localName == activeTag) {
+								val value = textBuf.toString().trim()
+								if (value.isNotEmpty()) {
+									when (localName) {
+										"title" -> if (title == null) title = value
+										"creator" -> value.split(',', ';').forEach { part ->
+											val clean = part.trim()
+											if (clean.isNotEmpty()) authors += clean
+										}
+
+										"subject" -> value.split(',', ';').forEach { part ->
+											val clean = part.trim()
+											if (clean.isNotEmpty()) tags += clean
+										}
+
+										"description" -> if (description == null) description = value
+										"source" -> if (sourceUrl == null) sourceUrl = value
+									}
+								}
+								activeTag = null
+								textBuf.setLength(0)
+							}
 						}
 					}
 				}
@@ -192,7 +247,10 @@ class EpubMangaParser(private val file: File) {
 				?: items.values.firstOrNull { "cover-image" in it.properties }?.href
 			PackageInfo(
 				title = title,
-				author = author,
+				authors = authors,
+				tags = tags,
+				description = description,
+				sourceUrl = sourceUrl,
 				coverEntry = coverHref?.takeIf { zf.getEntry(it) != null },
 				chapters = buildSpineChapters(zf, items, spine, opfDir),
 			)
@@ -270,7 +328,10 @@ class EpubMangaParser(private val file: File) {
 		}
 		return PackageInfo(
 			title = null,
-			author = null,
+			authors = emptySet(),
+			tags = emptySet(),
+			description = null,
+			sourceUrl = null,
 			coverEntry = images.first(),
 			chapters = listOf(EpubChapter(path = "", title = null, pages = images)),
 		)
@@ -299,9 +360,16 @@ class EpubMangaParser(private val file: File) {
 		}
 	}
 
+	private fun newXmlParser(): XmlPullParser = XmlPullParserFactory.newInstance().apply {
+		isNamespaceAware = true
+	}.newPullParser()
+
 	private class PackageInfo(
 		val title: String?,
-		val author: String?,
+		val authors: Set<String>,
+		val tags: Set<String>,
+		val description: String?,
+		val sourceUrl: String?,
 		val coverEntry: String?,
 		val chapters: List<EpubChapter>,
 	)

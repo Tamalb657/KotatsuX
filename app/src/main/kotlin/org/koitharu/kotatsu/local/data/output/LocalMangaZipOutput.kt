@@ -20,12 +20,13 @@ import java.util.zip.ZipFile
 
 class LocalMangaZipOutput(
 	rootFile: File,
-	manga: Manga,
+	private val manga: Manga,
 ) : LocalMangaOutput(rootFile) {
 
 	private val output = ZipOutput(File(rootFile.path + ".tmp").also { it.delete() })
 	private val index = MangaIndex(null)
 	private val mutex = Mutex()
+	private var pageCount = 0
 
 	init {
 		if (!manga.isLocal) {
@@ -67,6 +68,7 @@ class LocalMangaZipOutput(
 			runInterruptible(Dispatchers.IO) {
 				output.put(name, file)
 			}
+			pageCount++
 			index.addChapter(chapter, null)
 		}
 
@@ -76,6 +78,11 @@ class LocalMangaZipOutput(
 		runInterruptible(Dispatchers.IO) {
 			output.use { output ->
 				output.put(ENTRY_NAME_INDEX, index.toString())
+				val infoManga = index.getMangaInfo() ?: manga
+				output.put(
+					ComicInfoMetadata.ENTRY_NAME,
+					ComicInfoMetadata.buildXml(infoManga, pageCount = pageCount.takeIf { it > 0 }),
+				)
 				output.finish()
 			}
 			rootFile.delete()
@@ -107,8 +114,11 @@ class LocalMangaZipOutput(
 							it.reader().readText()
 						},
 					)
-				} else {
+				} else if (!entry.name.equals(ComicInfoMetadata.ENTRY_NAME, ignoreCase = true)) {
 					output.copyEntryFrom(zip, entry)
+					if (!entry.isDirectory) {
+						pageCount++
+					}
 				}
 			}
 		}

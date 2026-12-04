@@ -149,4 +149,20 @@
 		<item>@string/ask_every_time</item>
 		<item>@string/disable</item>
 	</string-array>
+	<string-array name="pages_cache_size_entries" translatable="false">
+		<item>25 MB</item>
+		<item>50 MB</item>
+		<item>100 MB</item>
+		<item>200 MB</item>
+		<item>500 MB</item>
+		<item>1 GB</item>
+	</string-array>
+	<string-array name="pages_cache_size_values" translatable="false">
+		<item>25</item>
+		<item>50</item>
+		<item>100</item>
+		<item>200</item>
+		<item>500</item>
+		<item>1024</item>
+	</string-array>
 </resources>

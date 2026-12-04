@@ -17,22 +17,70 @@ import java.lang.reflect.Array as ArrayReflect
 private const val PRIMARY_VOLUME_NAME = "primary"
 
 fun Uri.resolveFile(context: Context): File? {
-	val volumeId = getVolumeIdFromTreeUri(this) ?: return null
-	val volumePath = getVolumePath(volumeId, context)?.removeSuffix(File.separatorChar) ?: return null
-	val documentPath = getDocumentPathFromTreeUri(this)?.removeSuffix(File.separatorChar) ?: return null
-
-	return File(
-		if (documentPath.isNotEmpty()) {
-			if (documentPath.startsWith(File.separator)) {
-				volumePath + documentPath
-			} else {
-				volumePath + File.separator + documentPath
+	if (isFileUri()) {
+		return runCatching { toFile() }.getOrNull()
+	}
+	val docId = extractDocumentId(context, this)
+	if (docId != null) {
+		if (docId.startsWith("raw:")) {
+			return File(docId.removePrefix("raw:"))
+		}
+		val split = docId.split(':')
+		val volumeId = split.firstOrNull()?.nullIfEmpty()
+		val documentPath = if (split.size >= 2) split[1].removeSuffix(File.separatorChar) else ""
+		if (volumeId != null) {
+			val volumePath = getVolumePath(volumeId, context)?.removeSuffix(File.separatorChar)
+			if (volumePath != null) {
+				return File(
+					if (documentPath.isNotEmpty()) {
+						if (documentPath.startsWith(File.separator)) {
+							volumePath + documentPath
+						} else {
+							volumePath + File.separator + documentPath
+						}
+					} else {
+						volumePath
+					},
+				)
 			}
-		} else {
-			volumePath
-		},
-	)
+		}
+	}
+	// Fallback: check file path from URI path (e.g., third-party file manager FileProvider URIs) or MediaStore _data
+	resolveFromMediaStoreOrPath(context, this)?.let { return it }
+	return null
 }
+
+private fun extractDocumentId(context: Context, uri: Uri): String? = runCatching {
+	when {
+		DocumentsContract.isDocumentUri(context, uri) -> DocumentsContract.getDocumentId(uri)
+		DocumentsContract.isTreeUri(uri) -> DocumentsContract.getTreeDocumentId(uri)
+		else -> null
+	}
+}.getOrNull()
+
+private fun resolveFromMediaStoreOrPath(context: Context, uri: Uri): File? = runCatching {
+	if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+		context.contentResolver.query(uri, arrayOf("_data"), null, null, null)?.use { cursor ->
+			val col = cursor.getColumnIndex("_data")
+			if (col >= 0 && cursor.moveToFirst()) {
+				val p = cursor.getString(col)
+				if (!p.isNullOrBlank()) {
+					val f = File(p)
+					if (f.exists()) return@runCatching f
+				}
+			}
+		}
+		val rawPath = uri.path
+		if (!rawPath.isNullOrBlank()) {
+			val storageIdx = rawPath.indexOf("/storage/")
+			if (storageIdx >= 0) {
+				val f = File(rawPath.substring(storageIdx))
+				if (f.exists()) return@runCatching f
+			}
+		}
+	}
+	null
+}.getOrNull()
 
 fun ContentResolver.getFileDisplayName(uri: Uri): String? = runCatching {
 	if (uri.isFileUri()) {
@@ -95,15 +143,3 @@ private fun getVolumePathForAndroid11AndAbove(volumeId: String, context: Context
 }.onFailure {
 	it.printStackTraceDebug()
 }.getOrNull()
-
-private fun getVolumeIdFromTreeUri(treeUri: Uri): String? {
-	val docId = DocumentsContract.getTreeDocumentId(treeUri)
-	val split = docId.split(":".toRegex())
-	return split.firstOrNull()?.nullIfEmpty()
-}
-
-private fun getDocumentPathFromTreeUri(treeUri: Uri): String? {
-	val docId = DocumentsContract.getTreeDocumentId(treeUri)
-	val split: Array<String?> = docId.split(":".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()
-	return if (split.size >= 2 && split[1] != null) split[1] else File.separator
-}

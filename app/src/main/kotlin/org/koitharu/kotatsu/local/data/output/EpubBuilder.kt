@@ -24,6 +24,15 @@ object EpubBuilder {
 	private const val MEDIA_TYPE_XHTML = "application/xhtml+xml"
 	private const val MEDIA_TYPE_NCX = "application/x-dtbncx+xml"
 
+	data class Metadata(
+		val title: String,
+		val authors: Set<String> = emptySet(),
+		val tags: Set<String> = emptySet(),
+		val description: String? = null,
+		val sourceName: String? = null,
+		val sourceUrl: String? = null,
+	)
+
 	fun build(
 		archive: ZipFile,
 		chapters: List<ArchiveChapter>,
@@ -31,6 +40,23 @@ object EpubBuilder {
 		target: File,
 		title: String,
 		author: String?,
+	) = build(
+		archive = archive,
+		chapters = chapters,
+		coverEntryName = coverEntryName,
+		target = target,
+		metadata = Metadata(
+			title = title,
+			authors = author?.takeIf { it.isNotBlank() }?.let(::setOf) ?: emptySet(),
+		),
+	)
+
+	fun build(
+		archive: ZipFile,
+		chapters: List<ArchiveChapter>,
+		coverEntryName: String?,
+		target: File,
+		metadata: Metadata,
 	) {
 		val tempDir = checkNotNull(target.parentFile) { "Target file has no parent directory: $target" }
 		val partFile = File(tempDir, target.name + ".part")
@@ -41,8 +67,7 @@ object EpubBuilder {
 				writeMimetype(zipOut)
 				zipOut.putEntry("META-INF/container.xml", containerXml())
 				val context = EpubContext(
-					title = title,
-					author = author,
+					metadata = metadata,
 					docId = "urn:uuid:" + UUID.randomUUID(),
 				)
 				writeStyles(zipOut)
@@ -275,9 +300,26 @@ object EpubBuilder {
 					<meta property="dcterms:modified">${context.modified}</meta>
 			""".trimIndent(),
 		)
-		val author = context.author?.ifBlank { null }
-		if (author != null) {
+		val authors = context.metadata.authors.map { it.trim() }.filter { it.isNotEmpty() }
+		for (author in authors) {
 			builder.append("\n\t\t\t\t\t<dc:creator>").append(escapeXml(author)).append("</dc:creator>")
+		}
+		val description = context.metadata.description?.let(::stripHtml)?.takeIf { it.isNotBlank() }
+		if (description != null) {
+			builder.append("\n\t\t\t\t\t<dc:description>").append(escapeXml(description)).append("</dc:description>")
+		}
+		val tags = context.metadata.tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+		for (tag in tags) {
+			builder.append("\n\t\t\t\t\t<dc:subject>").append(escapeXml(tag)).append("</dc:subject>")
+		}
+		val sourceName = context.metadata.sourceName?.trim()?.takeIf { it.isNotEmpty() }
+		if (sourceName != null) {
+			builder.append("\n\t\t\t\t\t<dc:publisher>").append(escapeXml(sourceName)).append("</dc:publisher>")
+		}
+		val sourceUrl = context.metadata.sourceUrl?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("file:") }
+		if (sourceUrl != null) {
+			builder.append("\n\t\t\t\t\t<dc:source>").append(escapeXml(sourceUrl)).append("</dc:source>")
+			builder.append("\n\t\t\t\t\t<meta name=\"kotatsux:source_url\" content=\"").append(escapeXml(sourceUrl)).append("\"/>")
 		}
 		builder.append("\n\t\t\t\t</metadata>\n\t\t\t\t<manifest>\n")
 		builder.append("\t\t\t\t\t<item id=\"nav\" href=\"nav.xhtml\" media-type=\"$MEDIA_TYPE_XHTML\" properties=\"nav\"/>\n")
@@ -382,11 +424,26 @@ object EpubBuilder {
 		}
 	}
 
+	private fun stripHtml(text: String): String {
+		if ('<' !in text) return text.trim()
+		return text
+			.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+			.replace(Regex("</p\\s*>", RegexOption.IGNORE_CASE), "\n")
+			.replace(Regex("<[^>]+>"), "")
+			.replace("&amp;", "&")
+			.replace("&lt;", "<")
+			.replace("&gt;", ">")
+			.replace("&quot;", "\"")
+			.replace("&#39;", "'")
+			.replace("&nbsp;", " ")
+			.trim()
+	}
+
 	private class EpubContext(
-		val title: String,
-		val author: String?,
+		val metadata: Metadata,
 		val docId: String,
 	) {
+		val title: String get() = metadata.title
 		val modified: String = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT).run {
 			timeZone = java.util.TimeZone.getTimeZone("UTC")
 			format(java.util.Date())

@@ -29,6 +29,7 @@ import org.koitharu.kotatsu.alternatives.ui.SourceReplacementActivity
 import org.koitharu.kotatsu.backups.ui.backup.BackupDialogFragment
 import org.koitharu.kotatsu.backups.ui.restore.RestoreDialogFragment
 import org.koitharu.kotatsu.bookmarks.ui.AllBookmarksActivity
+import org.koitharu.kotatsu.gallery.ui.GalleryActivity
 import org.koitharu.kotatsu.browser.BrowserActivity
 import org.koitharu.kotatsu.browser.cloudflare.CloudFlareActivity
 import org.koitharu.kotatsu.browser.cloudflare.CloudFlareHiddenActivity
@@ -102,6 +103,7 @@ import org.koitharu.kotatsu.settings.override.OverrideConfigActivity
 import org.koitharu.kotatsu.settings.reader.ReaderTapGridConfigActivity
 import org.koitharu.kotatsu.settings.sources.auth.SourceAuthActivity
 import org.koitharu.kotatsu.settings.sources.catalog.SourcesCatalogActivity
+import org.koitharu.kotatsu.settings.storage.CacheDirectorySelectDialog
 import org.koitharu.kotatsu.settings.storage.MangaDirectorySelectDialog
 import org.koitharu.kotatsu.settings.storage.MoveDownloadsDialog
 import org.koitharu.kotatsu.settings.storage.directories.MangaDirectoriesActivity
@@ -215,6 +217,8 @@ class AppRouter private constructor(
     }
 
     fun openBookmarks() = startActivity(AllBookmarksActivity::class.java)
+
+    fun openGallery() = startActivity(GalleryActivity::class.java)
 
     fun openAppUpdate() = startActivity(AppUpdateActivity::class.java)
 
@@ -386,6 +390,10 @@ class AppRouter private constructor(
 
     fun showDirectorySelectDialog() {
         MangaDirectorySelectDialog().showDistinct()
+    }
+
+    fun showCacheDirectorySelectDialog() {
+        CacheDirectorySelectDialog().showDistinct()
     }
 
     fun showMoveDownloadsDialog() {

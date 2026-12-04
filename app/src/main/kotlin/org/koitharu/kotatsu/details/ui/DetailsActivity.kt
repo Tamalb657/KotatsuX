@@ -83,6 +83,7 @@ import org.koitharu.kotatsu.core.util.ext.enqueueWith
 import org.koitharu.kotatsu.core.util.ext.getThemeColor
 import org.koitharu.kotatsu.core.util.ext.getQuantityStringSafe
 import org.koitharu.kotatsu.core.util.ext.isAnimationsEnabled
+import org.koitharu.kotatsu.core.util.ext.isHttpUrl
 import org.koitharu.kotatsu.core.util.ext.isTextTruncated
 import org.koitharu.kotatsu.core.util.ext.joinToStringWithLimit
 import org.koitharu.kotatsu.core.util.ext.mangaSourceExtra
@@ -272,7 +273,11 @@ class DetailsActivity :
 		when (v.id) {
 			R.id.textView_source -> {
 				val manga = viewModel.getMangaOrNull() ?: return
-				router.openList(manga.source, null, null)
+				if (manga.source == LocalMangaSource && manga.publicUrl.isHttpUrl()) {
+					router.openBrowser(url = manga.publicUrl, source = manga.source, title = manga.title)
+				} else {
+					router.openList(manga.source, null, null)
+				}
 			}
 
 			R.id.textView_local -> {
@@ -506,28 +511,39 @@ class DetailsActivity :
 			}
 
 			if (manga.source == LocalMangaSource || manga.source == UnknownMangaSource) {
-				textViewSource.isVisible = false
-				textViewSourceLabel.isVisible = false
+				val savedUrl = manga.publicUrl.takeIf { it.isHttpUrl() }
+				if (savedUrl != null) {
+					val displayHost = savedUrl.toUriOrNull()?.host?.removePrefix("www.") ?: savedUrl
+					textViewSource.textAndVisible = displayHost
+					textViewSource.setTooltipCompat(savedUrl)
+					textViewSource.drawableStart = null
+					textViewSourceLabel.isVisible = true
+				} else {
+					textViewSource.isVisible = false
+					textViewSourceLabel.isVisible = false
+				}
 			} else {
 				textViewSource.textAndVisible = manga.source.getTitle(this@DetailsActivity)
 				textViewSource.setTooltipCompat(manga.source.getSummary(this@DetailsActivity))
 				textViewSourceLabel.isVisible = textViewSource.isVisible == true
 			}
-			val faviconPlaceholderFactory = FaviconDrawable.Factory(R.style.FaviconDrawable_Chip)
-			ImageRequest.Builder(this@DetailsActivity)
-				.data(manga.source.faviconUri())
-				.lifecycle(this@DetailsActivity)
-				.crossfade(false)
-				.precision(Precision.EXACT)
-				.size(resources.getDimensionPixelSize(materialR.dimen.m3_chip_icon_size))
-				.target(TextViewTarget(textViewSource, Gravity.START))
-				.placeholder(faviconPlaceholderFactory)
-				.error(faviconPlaceholderFactory)
-				.fallback(faviconPlaceholderFactory)
-				.mangaSourceExtra(manga.source)
-				.transformations(RoundedCornersTransformation(resources.getDimension(R.dimen.chip_icon_corner)))
-				.allowRgb565(true)
-				.enqueueWith(coil)
+			if (manga.source != LocalMangaSource && manga.source != UnknownMangaSource) {
+				val faviconPlaceholderFactory = FaviconDrawable.Factory(R.style.FaviconDrawable_Chip)
+				ImageRequest.Builder(this@DetailsActivity)
+					.data(manga.source.faviconUri())
+					.lifecycle(this@DetailsActivity)
+					.crossfade(false)
+					.precision(Precision.EXACT)
+					.size(resources.getDimensionPixelSize(materialR.dimen.m3_chip_icon_size))
+					.target(TextViewTarget(textViewSource, Gravity.START))
+					.placeholder(faviconPlaceholderFactory)
+					.error(faviconPlaceholderFactory)
+					.fallback(faviconPlaceholderFactory)
+					.mangaSourceExtra(manga.source)
+					.transformations(RoundedCornersTransformation(resources.getDimension(R.dimen.chip_icon_corner)))
+					.allowRgb565(true)
+					.enqueueWith(coil)
+			}
 		}
 		title = manga.title
 		invalidateOptionsMenu()

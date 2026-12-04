@@ -19,8 +19,12 @@ import org.koitharu.kotatsu.core.ui.BaseViewModel
 import org.koitharu.kotatsu.core.ui.util.ReversibleAction
 import org.koitharu.kotatsu.core.util.ext.MutableEventFlow
 import org.koitharu.kotatsu.core.util.ext.call
+import org.koitharu.kotatsu.discover.data.DiscoverCache
 import org.koitharu.kotatsu.local.data.CacheDir
+import org.koitharu.kotatsu.local.data.FaviconCache
+import org.koitharu.kotatsu.local.data.LocalStorageCache
 import org.koitharu.kotatsu.local.data.LocalStorageManager
+import org.koitharu.kotatsu.local.data.PageCache
 import org.koitharu.kotatsu.local.domain.DeleteReadChaptersUseCase
 import org.koitharu.kotatsu.search.domain.MangaSearchRepository
 import org.koitharu.kotatsu.tracker.domain.TrackingRepository
@@ -40,6 +44,9 @@ class DataCleanupSettingsViewModel @Inject constructor(
     private val deleteReadChaptersUseCase: DeleteReadChaptersUseCase,
     private val mangaDataRepositoryProvider: Provider<MangaDataRepository>,
     private val coil: ImageLoader,
+    @PageCache private val pagesCache: LocalStorageCache,
+    @FaviconCache private val faviconCache: LocalStorageCache,
+    private val discoverCache: DiscoverCache,
 ) : BaseViewModel() {
 
     val onActionDone = MutableEventFlow<ReversibleAction>()
@@ -48,6 +55,7 @@ class DataCleanupSettingsViewModel @Inject constructor(
     val searchHistoryCount = MutableStateFlow(-1)
     val feedItemsCount = MutableStateFlow(-1)
     val httpCacheSize = MutableStateFlow(-1L)
+    val allCacheSize = MutableStateFlow(-1L)
     val cacheSizes = EnumMap<CacheDir, MutableStateFlow<Long>>(CacheDir::class.java)
 
     val onChaptersCleanedUp = MutableEventFlow<Pair<Int, Long>>()
@@ -73,6 +81,46 @@ class DataCleanupSettingsViewModel @Inject constructor(
         launchJob(Dispatchers.Default) {
             httpCacheSize.value = runInterruptible { httpCache.size() }
         }
+        launchJob(Dispatchers.Default) {
+            allCacheSize.value = storageManager.computeCacheSize()
+        }
+    }
+
+    fun clearAllCache() {
+        launchJob(Dispatchers.Default) {
+            try {
+                loadingKeys.update {
+                    it + AppSettings.KEY_ALL_CACHE_CLEAR +
+                        AppSettings.KEY_PAGES_CACHE_CLEAR +
+                        AppSettings.KEY_THUMBS_CACHE_CLEAR +
+                        AppSettings.KEY_HTTP_CACHE_CLEAR
+                }
+                pagesCache.clear()
+                faviconCache.clear()
+                coil.memoryCache?.clear()
+                runInterruptible(Dispatchers.IO) {
+                    runCatching { coil.diskCache?.clear() }
+                    runCatching { httpCache.evictAll() }
+                    discoverCache.clear()
+                }
+                storageManager.clearAllCache()
+                CacheDir.entries.forEach { cache ->
+                    checkNotNull(cacheSizes[cache]).value = storageManager.computeCacheSize(cache)
+                }
+                httpCacheSize.value = runInterruptible(Dispatchers.IO) {
+                    runCatching { httpCache.size() }.getOrDefault(0L)
+                }
+                allCacheSize.value = storageManager.computeCacheSize()
+                onActionDone.call(ReversibleAction(R.string.all_cache_cleared, null))
+            } finally {
+                loadingKeys.update {
+                    it - AppSettings.KEY_ALL_CACHE_CLEAR -
+                        AppSettings.KEY_PAGES_CACHE_CLEAR -
+                        AppSettings.KEY_THUMBS_CACHE_CLEAR -
+                        AppSettings.KEY_HTTP_CACHE_CLEAR
+                }
+            }
+        }
     }
 
     fun clearCache(key: String, vararg caches: CacheDir) {
@@ -80,12 +128,20 @@ class DataCleanupSettingsViewModel @Inject constructor(
             try {
                 loadingKeys.update { it + key }
                 for (cache in caches) {
+                    when (cache) {
+                        CacheDir.PAGES -> pagesCache.clear()
+                        CacheDir.FAVICONS -> faviconCache.clear()
+                        CacheDir.THUMBS -> {
+                            coil.memoryCache?.clear()
+                            runInterruptible(Dispatchers.IO) {
+                                runCatching { coil.diskCache?.clear() }
+                            }
+                        }
+                    }
                     storageManager.clearCache(cache)
                     checkNotNull(cacheSizes[cache]).value = storageManager.computeCacheSize(cache)
-                    if (cache == CacheDir.THUMBS) {
-                        coil.memoryCache?.clear()
-                    }
                 }
+                allCacheSize.value = storageManager.computeCacheSize()
             } finally {
                 loadingKeys.update { it - key }
             }
@@ -101,6 +157,7 @@ class DataCleanupSettingsViewModel @Inject constructor(
                     httpCache.size()
                 }
                 httpCacheSize.value = size
+                allCacheSize.value = storageManager.computeCacheSize()
             } finally {
                 loadingKeys.update { it - AppSettings.KEY_HTTP_CACHE_CLEAR }
             }

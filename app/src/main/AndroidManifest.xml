@@ -143,6 +143,42 @@
 				<data android:host="manga" />
 				<data android:host="kotatsu.app" />
 			</intent-filter>
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+
+				<category android:name="android.intent.category.DEFAULT" />
+				<category android:name="android.intent.category.BROWSABLE" />
+
+				<data android:scheme="file" />
+				<data android:scheme="content" />
+				<data android:mimeType="application/pdf" />
+				<data android:mimeType="application/epub+zip" />
+				<data android:mimeType="application/vnd.comicbook+zip" />
+				<data android:mimeType="application/x-cbz" />
+				<data android:mimeType="application/vnd.comicbook-rar" />
+				<data android:mimeType="application/x-cbr" />
+				<data android:mimeType="application/vnd.rar" />
+				<data android:mimeType="application/x-rar-compressed" />
+			</intent-filter>
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+
+				<category android:name="android.intent.category.DEFAULT" />
+				<category android:name="android.intent.category.BROWSABLE" />
+
+				<data android:scheme="file" />
+				<data android:scheme="content" />
+				<data android:host="*" />
+				<data android:mimeType="*/*" />
+				<data android:pathPattern=".*\\.cbz" />
+				<data android:pathPattern=".*\\.CBZ" />
+				<data android:pathPattern=".*\\.cbr" />
+				<data android:pathPattern=".*\\.CBR" />
+				<data android:pathPattern=".*\\.pdf" />
+				<data android:pathPattern=".*\\.PDF" />
+				<data android:pathPattern=".*\\.epub" />
+				<data android:pathPattern=".*\\.EPUB" />
+			</intent-filter>
 		</activity>
 		<activity
 			android:name="org.koitharu.kotatsu.reader.ui.ReaderActivity"
@@ -182,6 +218,9 @@
 		<activity
 			android:name="org.koitharu.kotatsu.bookmarks.ui.AllBookmarksActivity"
 			android:label="@string/bookmarks" />
+		<activity
+			android:name="org.koitharu.kotatsu.gallery.ui.GalleryActivity"
+			android:label="@string/gallery" />
 		<activity
 			android:name="org.koitharu.kotatsu.suggestions.ui.SuggestionsActivity"
 			android:label="@string/suggestions" />

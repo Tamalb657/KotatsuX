@@ -36,6 +36,7 @@ import org.koitharu.kotatsu.core.db.MangaDatabase
 import org.koitharu.kotatsu.core.exceptions.resolve.CaptchaAutoResolveCoordinator
 import org.koitharu.kotatsu.core.exceptions.resolve.CaptchaHandler
 import org.koitharu.kotatsu.core.image.AvifImageDecoder
+import org.koitharu.kotatsu.core.image.CbrFetcher
 import org.koitharu.kotatsu.core.image.CbzFetcher
 import org.koitharu.kotatsu.core.image.JxlImageDecoder
 import org.koitharu.kotatsu.core.image.MangaSourceHeaderInterceptor
@@ -60,6 +61,7 @@ import org.koitharu.kotatsu.local.data.CacheDir
 import org.koitharu.kotatsu.local.data.FaviconCache
 import org.koitharu.kotatsu.local.data.LocalStorageCache
 import org.koitharu.kotatsu.local.data.LocalStorageChanges
+import org.koitharu.kotatsu.local.data.LocalStorageManager
 import org.koitharu.kotatsu.local.data.PageCache
 import org.koitharu.kotatsu.local.domain.model.LocalManga
 import org.koitharu.kotatsu.main.domain.CoverRestoreInterceptor
@@ -114,11 +116,17 @@ interface AppModule {
 			coverRestoreInterceptor: CoverRestoreInterceptor,
 			networkStateProvider: Provider<NetworkState>,
 			captchaHandler: CaptchaHandler,
+			storageManager: LocalStorageManager,
 		): ImageLoader {
 			val diskCacheFactory = {
-				val rootDir = context.externalCacheDir ?: context.cacheDir
+				val dir = storageManager.getCacheSubDir(CacheDir.THUMBS.dir)
+				val maxBytes = storageManager.calculateDiskCacheSize(
+					dir,
+					FileSize.MEGABYTES.convert(150, FileSize.BYTES),
+				)
 				DiskCache.Builder()
-					.directory(rootDir.resolve(CacheDir.THUMBS.dir))
+					.directory(dir)
+					.maxSizeBytes(maxBytes)
 					.build()
 			}
 			val okHttpClientLazy = lazy {
@@ -144,7 +152,8 @@ interface AppModule {
 					}
 					add(SvgDecoder.Factory())
 					add(CbzFetcher.Factory())
-					add(PdfPageFetcher.Factory())
+					add(CbrFetcher.Factory())
+					add(PdfPageFetcher.Factory(storageManager))
 					add(AvifImageDecoder.Factory())
 					add(JxlImageDecoder.Factory())
 					add(faviconFetcherFactory)
@@ -213,23 +222,24 @@ interface AppModule {
 		@Singleton
 		@PageCache
 		fun providePageCache(
-			@ApplicationContext context: Context,
+			storageManager: LocalStorageManager,
+			settings: AppSettings,
 		) = LocalStorageCache(
-			context = context,
+			storageManager = storageManager,
 			dir = CacheDir.PAGES,
-			defaultSize = FileSize.MEGABYTES.convert(200, FileSize.BYTES),
-			minSize = FileSize.MEGABYTES.convert(20, FileSize.BYTES),
+			maxSizeProvider = { FileSize.MEGABYTES.convert(settings.pagesCacheMaxSizeMb.toLong(), FileSize.BYTES) },
+			minSize = FileSize.MEGABYTES.convert(5, FileSize.BYTES),
 		)
 
 		@Provides
 		@Singleton
 		@FaviconCache
 		fun provideFaviconCache(
-			@ApplicationContext context: Context,
+			storageManager: LocalStorageManager,
 		) = LocalStorageCache(
-			context = context,
+			storageManager = storageManager,
 			dir = CacheDir.FAVICONS,
-			defaultSize = FileSize.MEGABYTES.convert(8, FileSize.BYTES),
+			maxSizeProvider = { FileSize.MEGABYTES.convert(8, FileSize.BYTES) },
 			minSize = FileSize.MEGABYTES.convert(2, FileSize.BYTES),
 		)
 	}

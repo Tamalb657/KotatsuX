@@ -1,5 +1,6 @@
 package org.koitharu.kotatsu.local.data.output
 
+import org.koitharu.kotatsu.core.model.isLocal
 import org.koitharu.kotatsu.parsers.model.Manga
 import java.io.File
 import java.util.zip.ZipFile
@@ -26,7 +27,14 @@ class LocalMangaPdfOutput(
 			chapters = chapters,
 			coverEntryName = coverEntryName,
 			target = target,
-			title = manga.title,
+			metadata = PdfBuilder.Metadata(
+				title = manga.title,
+				authors = manga.authors,
+				tags = manga.tags.mapTo(LinkedHashSet()) { it.title },
+				description = manga.description,
+				sourceName = manga.source.name.takeUnless { manga.isLocal },
+				sourceUrl = manga.publicUrl.takeIf { it.isNotBlank() && !it.startsWith("file:") },
+			),
 		)
 	}
 }

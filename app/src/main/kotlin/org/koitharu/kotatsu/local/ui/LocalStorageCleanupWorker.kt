@@ -25,7 +25,11 @@ import org.koitharu.kotatsu.R
 import org.koitharu.kotatsu.core.nav.AppRouter
 import org.koitharu.kotatsu.core.parser.MangaDataRepository
 import org.koitharu.kotatsu.core.prefs.AppSettings
+import org.koitharu.kotatsu.local.data.CacheDir
 import org.koitharu.kotatsu.local.data.LocalMangaRepository
+import org.koitharu.kotatsu.local.data.LocalStorageCache
+import org.koitharu.kotatsu.local.data.LocalStorageManager
+import org.koitharu.kotatsu.local.data.PageCache
 import org.koitharu.kotatsu.local.domain.DeleteReadChaptersUseCase
 import java.util.concurrent.TimeUnit
 
@@ -37,12 +41,19 @@ class LocalStorageCleanupWorker @AssistedInject constructor(
 	private val localMangaRepository: LocalMangaRepository,
 	private val dataRepository: MangaDataRepository,
 	private val deleteReadChaptersUseCase: DeleteReadChaptersUseCase,
+	private val storageManager: LocalStorageManager,
+	@PageCache private val pagesCache: LocalStorageCache,
 ) : CoroutineWorker(appContext, params) {
 
 	override suspend fun doWork(): Result {
 		if (settings.isAutoLocalChaptersCleanupEnabled) {
 			deleteReadChaptersUseCase.invoke()
 		}
+		if (settings.isAutoPagesCacheClearEnabled) {
+			pagesCache.clear()
+			storageManager.clearCache(CacheDir.PAGES)
+		}
+		storageManager.cleanupStaleTempFiles()
 		return if (localMangaRepository.cleanup()) {
 			dataRepository.cleanupLocalManga()
 			Result.success()

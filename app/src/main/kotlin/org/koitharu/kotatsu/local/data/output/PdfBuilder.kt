@@ -21,12 +21,35 @@ object PdfBuilder {
 
 	private const val MAX_PAGE_UNITS = 14400 // max MediaBox size per PDF spec
 
+	data class Metadata(
+		val title: String,
+		val authors: Set<String> = emptySet(),
+		val tags: Set<String> = emptySet(),
+		val description: String? = null,
+		val sourceName: String? = null,
+		val sourceUrl: String? = null,
+	)
+
 	fun build(
 		archive: ZipFile,
 		chapters: List<ArchiveChapter>,
 		coverEntryName: String?,
 		target: File,
 		title: String,
+	) = build(
+		archive = archive,
+		chapters = chapters,
+		coverEntryName = coverEntryName,
+		target = target,
+		metadata = Metadata(title = title),
+	)
+
+	fun build(
+		archive: ZipFile,
+		chapters: List<ArchiveChapter>,
+		coverEntryName: String?,
+		target: File,
+		metadata: Metadata,
 	) {
 		val tempDir = checkNotNull(target.parentFile) { "Target file has no parent directory: $target" }
 		val partFile = File(tempDir, target.name + ".part")
@@ -37,7 +60,7 @@ object PdfBuilder {
 			FileOutputStream(partFile).buffered().use { out ->
 				val writer = PdfStreamWriter(out)
 				writer.writeHeader()
-				writer.writeDocument(pageList, title) { page ->
+				writer.writeDocument(pageList, metadata) { page ->
 					try {
 						val prepared = prepareImage(archive, page.value, tempDir, tempFiles)
 						writer.writePageObjects(pageIndex = page.index, image = prepared)
@@ -244,18 +267,20 @@ object PdfBuilder {
 
 		fun writeHeader() {
 			writeRaw("%PDF-1.4\n")
-			writeRawBytes(byteArrayOf(0x25, 0xE2.toByte(), 0xE3.toByte(), 0xCF.toByte(), 0xD3.toByte()))
+			writeRawBytes(byteArrayOf(0x25, 0xE2.toByte(), 0xE3.toByte(), 0xCF.toByte(), 0xD3.toByte(), 0x0A))
 		}
 
 		fun writeDocument(
 			pages: List<PreparedImage.Source>,
-			title: String,
+			metadata: Metadata,
 			onWritePage: (IndexedValue<PreparedImage.Source>) -> Unit,
 		) {
 			val count = pages.size
 			check(count > 0) { "Cannot build a PDF without pages" }
+			val infoId = 3 + 3 * count
+			val xmpId = infoId + 1
 			// object 1: catalog, object 2: pages root
-			writeObject(1, "<< /Type /Catalog /Pages 2 0 R >>")
+			writeObject(1, "<< /Type /Catalog /Pages 2 0 R /Metadata $xmpId 0 R >>")
 			val kids = buildString {
 				append("<< /Type /Pages /Count ")
 				append(count)
@@ -273,17 +298,143 @@ object PdfBuilder {
 			for ((i, src) in pages.withIndex()) {
 				onWritePage(IndexedValue(i, src))
 			}
-			// Info dictionary (title as UTF-16BE hex string to survive non-ASCII titles)
-			val infoId = 3 + 3 * count
-			val titleHex = buildString {
-				append("<FEFF")
-				for (b in title.toByteArray(StandardCharsets.UTF_16BE)) {
-					append("%02X".format(Locale.ROOT, b))
-				}
-				append('>')
+			// Info dictionary (UTF-16BE hex strings so non-ASCII titles/authors/tags survive cleanly)
+			val authorsList = metadata.authors.map { it.trim() }.filter { it.isNotEmpty() }
+			val tagsList = metadata.tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+			val cleanDesc = metadata.description?.let(::stripHtml)?.takeIf { it.isNotBlank() }
+			val cleanUrl = metadata.sourceUrl?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("file:") }
+			val cleanSource = metadata.sourceName?.trim()?.takeIf { it.isNotEmpty() }
+			val keywordsParts = buildList {
+				addAll(tagsList)
+				if (cleanUrl != null) add(cleanUrl)
 			}
-			writeObject(infoId, "<< /Title $titleHex /Producer (Kotatsu) >>")
-			writeXrefAndTrailer(infoId + 1, infoId)
+			val infoDict = buildString {
+				append("<< /Title ").append(encodePdfUtf16Be(metadata.title))
+				if (authorsList.isNotEmpty()) {
+					append(" /Author ").append(encodePdfUtf16Be(authorsList.joinToString(", ")))
+				}
+				val subject = cleanDesc ?: tagsList.joinToString(", ").takeIf { it.isNotEmpty() }
+				if (subject != null) {
+					append(" /Subject ").append(encodePdfUtf16Be(subject))
+				}
+				if (keywordsParts.isNotEmpty()) {
+					append(" /Keywords ").append(encodePdfUtf16Be(keywordsParts.joinToString(", ")))
+				}
+				val creator = if (cleanSource != null) "KotatsuX ($cleanSource)" else "KotatsuX"
+				append(" /Creator ").append(encodePdfUtf16Be(creator))
+				append(" /Producer (KotatsuX) >>")
+			}
+			writeObject(infoId, infoDict)
+			// XMP Metadata stream (Dublin Core + PDF keywords, read by Calibre, Acrobat, Moon+, KotatsuX)
+			val xmpBytes = buildXmpPacket(
+				title = metadata.title,
+				authors = authorsList,
+				tags = tagsList,
+				description = cleanDesc,
+				sourceName = cleanSource,
+				sourceUrl = cleanUrl,
+				keywords = keywordsParts.joinToString(", "),
+			).toByteArray(StandardCharsets.UTF_8)
+			writeObjectHeader(xmpId)
+			writeRaw("<< /Type /Metadata /Subtype /XML /Length ${xmpBytes.size} >>\nstream\n")
+			writeRawBytes(xmpBytes)
+			writeRaw("\nendstream")
+			writeObjectFooter()
+			writeXrefAndTrailer(xmpId + 1, infoId)
+		}
+
+		private fun encodePdfUtf16Be(value: String): String = buildString(value.length * 4 + 6) {
+			append("<FEFF")
+			for (b in value.toByteArray(StandardCharsets.UTF_16BE)) {
+				append("%02X".format(Locale.ROOT, b))
+			}
+			append('>')
+		}
+
+		private fun buildXmpPacket(
+			title: String,
+			authors: List<String>,
+			tags: List<String>,
+			description: String?,
+			sourceName: String?,
+			sourceUrl: String?,
+			keywords: String,
+		): String {
+			val sb = StringBuilder(1024)
+			sb.append("<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n")
+			sb.append("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n")
+			sb.append("  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n")
+			sb.append("    <rdf:Description rdf:about=\"\"")
+			sb.append(" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"")
+			sb.append(" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\"")
+			sb.append(" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\">\n")
+			sb.append("      <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">")
+				.append(escapeXml(title)).append("</rdf:li></rdf:Alt></dc:title>\n")
+			if (authors.isNotEmpty()) {
+				sb.append("      <dc:creator><rdf:Seq>")
+				for (author in authors) {
+					sb.append("<rdf:li>").append(escapeXml(author)).append("</rdf:li>")
+				}
+				sb.append("</rdf:Seq></dc:creator>\n")
+			}
+			if (description != null) {
+				sb.append("      <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">")
+					.append(escapeXml(description)).append("</rdf:li></rdf:Alt></dc:description>\n")
+			}
+			if (tags.isNotEmpty()) {
+				sb.append("      <dc:subject><rdf:Bag>")
+				for (tag in tags) {
+					sb.append("<rdf:li>").append(escapeXml(tag)).append("</rdf:li>")
+				}
+				sb.append("</rdf:Bag></dc:subject>\n")
+			}
+			if (sourceName != null) {
+				sb.append("      <dc:publisher><rdf:Bag><rdf:li>")
+					.append(escapeXml(sourceName)).append("</rdf:li></rdf:Bag></dc:publisher>\n")
+			}
+			if (sourceUrl != null) {
+				sb.append("      <dc:source>").append(escapeXml(sourceUrl)).append("</dc:source>\n")
+			}
+			if (keywords.isNotEmpty()) {
+				sb.append("      <pdf:Keywords>").append(escapeXml(keywords)).append("</pdf:Keywords>\n")
+			}
+			sb.append("      <pdf:Producer>KotatsuX</pdf:Producer>\n")
+			sb.append("      <xmp:CreatorTool>KotatsuX</xmp:CreatorTool>\n")
+			sb.append("    </rdf:Description>\n")
+			sb.append("  </rdf:RDF>\n")
+			sb.append("</x:xmpmeta>\n")
+			sb.append("<?xpacket end=\"r\"?>")
+			return sb.toString()
+		}
+
+		private fun escapeXml(value: String): String = buildString(value.length) {
+			for (ch in value) {
+				when (ch) {
+					'&' -> append("&amp;")
+					'<' -> append("&lt;")
+					'>' -> append("&gt;")
+					'"' -> append("&quot;")
+					'\'' -> append("&apos;")
+					else -> if (ch.code >= 0x20 || ch == '\n' || ch == '\r' || ch == '\t') {
+						append(ch)
+					}
+				}
+			}
+		}
+
+		private fun stripHtml(text: String): String {
+			if ('<' !in text) return text.trim()
+			return text
+				.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+				.replace(Regex("</p\\s*>", RegexOption.IGNORE_CASE), "\n")
+				.replace(Regex("<[^>]+>"), "")
+				.replace("&amp;", "&")
+				.replace("&lt;", "<")
+				.replace("&gt;", ">")
+				.replace("&quot;", "\"")
+				.replace("&#39;", "'")
+				.replace("&nbsp;", " ")
+				.trim()
 		}
 
 		fun writePageObjects(pageIndex: Int, image: PreparedImage) {

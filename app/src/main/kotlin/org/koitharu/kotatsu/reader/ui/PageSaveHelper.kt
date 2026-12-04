@@ -37,6 +37,7 @@ import org.koitharu.kotatsu.core.util.ext.isZipUri
 import org.koitharu.kotatsu.core.util.ext.toFileNameSafe
 import org.koitharu.kotatsu.core.util.ext.toFileOrNull
 import org.koitharu.kotatsu.core.util.ext.writeAllCancellable
+import org.koitharu.kotatsu.local.data.LocalStorageManager
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaPage
 import org.koitharu.kotatsu.reader.domain.PageLoader
@@ -45,6 +46,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.concurrent.TimeUnit
 import javax.inject.Provider
 import kotlin.coroutines.resume
 
@@ -53,6 +55,7 @@ class PageSaveHelper @AssistedInject constructor(
 	@LocalizedAppContext private val context: Context,
 	private val settings: AppSettings,
 	private val pageLoaderProvider: Provider<PageLoader>,
+	private val storageManager: LocalStorageManager,
 ) : ActivityResultCallback<Uri?> {
 
 	private val savePageRequest = activityResultCaller.registerForActivityResult(PageSaveContract(), this)
@@ -81,7 +84,18 @@ class PageSaveHelper @AssistedInject constructor(
 		val pageUrl = pageLoader.getPageUrl(task.page).toUri()
 		val pageUri = pageLoader.loadPage(task.page, force = false)
 		val proposedName = task.getFileBaseName() + "." + getPageExtension(pageUrl, pageUri)
-		val destination = File(checkNotNull(context.getExternalFilesDir(TEMP_DIR)), proposedName)
+		val tempDir = runInterruptible(Dispatchers.IO) {
+			val dir = storageManager.getCacheSubDir(LocalStorageManager.TEMP_CACHE_DIR_NAME)
+			val cutoff = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(24)
+			val existing = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }.orEmpty()
+			existing.forEachIndexed { index, file ->
+				if (index >= MAX_TEMP_FILES || file.lastModified() < cutoff) {
+					file.delete()
+				}
+			}
+			dir
+		}
+		val destination = File(tempDir, proposedName)
 		copyImpl(pageUri, destination.toUri())
 		return destination
 	}
@@ -229,7 +243,7 @@ class PageSaveHelper @AssistedInject constructor(
 
 		private const val MAX_BASENAME_LENGTH = 12
 		private const val EXTENSION_FALLBACK = "png"
-		private const val TEMP_DIR = "pages"
+		private const val MAX_TEMP_FILES = 10
 		private const val PDF_RENDER_QUALITY = 95
 	}
 }

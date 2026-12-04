@@ -20,6 +20,14 @@
 		android:title="@string/clear_updates_feed" />
 
 	<Preference
+		android:icon="@drawable/ic_clear_all"
+		android:key="all_cache_clear"
+		android:persistent="false"
+		android:summary="@string/computing_"
+		android:title="@string/clear_all_cache"
+		app:allowDividerAbove="true" />
+
+	<Preference
 		android:icon="@drawable/ic_images"
 		android:key="thumbs_cache_clear"
 		android:persistent="false"

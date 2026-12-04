@@ -62,6 +62,7 @@ import org.koitharu.kotatsu.core.util.ext.getCompletionResultOrNull
 import org.koitharu.kotatsu.core.util.ext.isFileUri
 import org.koitharu.kotatsu.core.util.ext.isNotEmpty
 import org.koitharu.kotatsu.core.util.ext.isPowerSaveMode
+import org.koitharu.kotatsu.core.util.ext.isRarUri
 import org.koitharu.kotatsu.core.util.ext.isZipUri
 import org.koitharu.kotatsu.core.util.ext.lifecycleScope
 import org.koitharu.kotatsu.core.util.ext.mangaSourceExtra
@@ -74,6 +75,7 @@ import org.koitharu.kotatsu.core.util.progress.ProgressDeferred
 import org.koitharu.kotatsu.download.ui.worker.DownloadSlowdownDispatcher
 import org.koitharu.kotatsu.local.data.LocalStorageCache
 import org.koitharu.kotatsu.local.data.PageCache
+import org.koitharu.kotatsu.local.data.input.CbrArchive
 import org.koitharu.kotatsu.parsers.model.MangaPage
 import org.koitharu.kotatsu.parsers.model.MangaSource
 import org.koitharu.kotatsu.parsers.util.requireBody
@@ -453,6 +455,21 @@ class PageLoader @Inject constructor(
 				uri.buildUpon().scheme(URI_SCHEME_ZIP).build()
 			}
 
+			uri.isRarUri() -> {
+				val filePath = Uri.decode(uri.schemeSpecificPart.orEmpty()).removePrefix("//")
+				val entryName = requireNotNull(uri.fragment) { "Missing CBR entry in $uri" }
+				val bytes = runInterruptible(Dispatchers.IO) {
+					CbrArchive.readEntryBytes(File(filePath), entryName)
+						?: throw java.io.FileNotFoundException("Entry $entryName not found in $filePath")
+				}
+				val cachedFile = cache.set(
+					pageUrl,
+					okio.Buffer().write(bytes),
+					MimeTypes.getMimeTypeFromExtension(entryName),
+				)
+				decodeIfAvif(cachedFile.toUri())
+			}
+
 			uri.scheme == URI_SCHEME_PDF -> uri
 			uri.isFileUri() -> uri
 			else -> {
@@ -538,6 +555,11 @@ class PageLoader @Inject constructor(
 				file.exists() && ZipFile(file).use { it.getEntry(fragment) != null }
 			}
 
+			isRarUri() -> {
+				val filePath = Uri.decode(schemeSpecificPart.orEmpty()).removePrefix("//")
+				File(filePath).exists() && !fragment.isNullOrEmpty()
+			}
+
 			else -> false
 		}
 
@@ -548,6 +570,11 @@ class PageLoader @Inject constructor(
 			isZipUri() -> {
 				val file = File(requireNotNull(schemeSpecificPart))
 				file.exists() && ZipFile(file).use { (it.getEntry(fragment)?.size ?: 0L) != 0L }
+			}
+
+			isRarUri() -> {
+				val filePath = Uri.decode(schemeSpecificPart.orEmpty()).removePrefix("//")
+				File(filePath).isNotEmpty() && !fragment.isNullOrEmpty()
 			}
 
 			else -> false

@@ -62,7 +62,7 @@ class LocalListFragment : MangaListFragment(), FilterCoordinator.Owner {
 
 	override fun onViewBindingCreated(binding: FragmentListBinding, savedInstanceState: Bundle?) {
 		super.onViewBindingCreated(binding, savedInstanceState)
-		addMenuProvider(LocalListMenuProvider(this, this::onEmptyActionClick))
+		addMenuProvider(LocalListMenuProvider(this) { router.showImportDialog() })
 		addMenuProvider(
             MangaSearchMenuProvider(filterCoordinator, viewModel) { isSearchMode ->
                 (activity as? MangaListActivity)?.setFilterHeaderVisible(!isSearchMode)
@@ -72,7 +72,7 @@ class LocalListFragment : MangaListFragment(), FilterCoordinator.Owner {
 	}
 
 	override fun onEmptyActionClick() {
-		router.showImportDialog()
+		router.openDirectoriesSettings()
 	}
 
 	override fun onFilterClick(view: View?) {

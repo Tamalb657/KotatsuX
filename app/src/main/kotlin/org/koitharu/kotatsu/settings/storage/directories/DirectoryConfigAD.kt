@@ -40,7 +40,13 @@ fun directoryConfigAD(
                     append(getString(R.string.download_default_directory))
                 }
             }
-            if (!item.isAccessible) {
+            if (item.isLinkedFile) {
+                if (isNotEmpty()) appendLine()
+                append(getString(R.string.linked_file_summary))
+            } else if (item.isReadOnly) {
+                if (isNotEmpty()) appendLine()
+                append(getString(R.string.read_only_directory_summary))
+            } else if (!item.isAccessible) {
                 if (isNotEmpty()) appendLine()
                 color(
                     context.getThemeColor(
@@ -56,11 +62,16 @@ fun directoryConfigAD(
                 append(getString(R.string.private_app_directory_warning))
             }
         }
-        binding.indicatorSize.max = FileSize.BYTES.convert(item.available, FileSize.KILOBYTES).toInt()
-        binding.indicatorSize.progress = FileSize.BYTES.convert(item.size, FileSize.KILOBYTES).toInt()
-        binding.textViewSize.text = context.getString(
-            R.string.available_pattern,
-            FileSize.BYTES.format(context, item.available),
-        )
+        binding.indicatorSize.isGone = item.isLinkedFile
+        if (item.isLinkedFile) {
+            binding.textViewSize.text = FileSize.BYTES.format(context, item.size)
+        } else {
+            binding.indicatorSize.max = FileSize.BYTES.convert(item.available, FileSize.KILOBYTES).toInt()
+            binding.indicatorSize.progress = FileSize.BYTES.convert(item.size, FileSize.KILOBYTES).toInt()
+            binding.textViewSize.text = context.getString(
+                R.string.available_pattern,
+                FileSize.BYTES.format(context, item.available),
+            )
+        }
     }
 }

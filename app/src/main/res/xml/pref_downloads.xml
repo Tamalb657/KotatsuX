@@ -74,6 +74,32 @@
 
 	</PreferenceCategory>
 
+	<PreferenceCategory android:title="@string/cache">
+
+		<Preference
+			android:icon="@drawable/ic_storage"
+			android:key="cache_storage"
+			android:persistent="false"
+			android:title="@string/cache_location" />
+
+		<ListPreference
+			android:defaultValue="200"
+			android:entries="@array/pages_cache_size_entries"
+			android:entryValues="@array/pages_cache_size_values"
+			android:icon="@drawable/ic_book_page"
+			android:key="pages_cache_max_size"
+			android:title="@string/pages_cache_max_size"
+			app:useSimpleSummaryProvider="true" />
+
+		<SwitchPreferenceCompat
+			android:defaultValue="false"
+			android:icon="@drawable/ic_delete_all"
+			android:key="pages_cache_clear_auto"
+			android:summary="@string/runs_on_app_start"
+			android:title="@string/clear_pages_cache_auto" />
+
+	</PreferenceCategory>
+
 	<PreferenceCategory android:title="@string/storage_usage">
 
 		<org.koitharu.kotatsu.settings.userdata.storage.StorageUsagePreference

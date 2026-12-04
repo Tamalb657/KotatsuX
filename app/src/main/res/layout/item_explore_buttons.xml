@@ -51,29 +51,59 @@
 		app:layout_constraintStart_toStartOf="parent"
 		app:layout_constraintTop_toTopOf="parent" />
 
+	<androidx.constraintlayout.widget.Guideline
+		android:id="@+id/guideline_center"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:orientation="vertical"
+		app:layout_constraintGuide_percent="0.5" />
+
 	<com.google.android.material.button.MaterialButton
 		android:id="@+id/button_presets"
 		style="@style/Widget.Kotatsu.ExploreButton.SplitStart"
 		android:layout_width="0dp"
 		android:layout_height="wrap_content"
 		android:layout_marginTop="8dp"
+		android:ellipsize="end"
+		android:paddingStart="12dp"
+		android:paddingEnd="2dp"
 		android:text="@string/source_presets"
+		android:textSize="13sp"
 		app:icon="@drawable/ic_list_group"
+		app:iconPadding="8dp"
+		app:iconSize="20dp"
 		app:layout_constraintEnd_toStartOf="@id/button_presets_dropdown"
 		app:layout_constraintStart_toStartOf="parent"
 		app:layout_constraintTop_toBottomOf="@id/flow" />
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/button_presets_dropdown"
-        style="@style/Widget.Kotatsu.ExploreButton.SplitEnd"
-        android:layout_width="56dp"
-        android:layout_height="52dp"
-        android:contentDescription="@string/source_presets"
-        app:icon="@drawable/ic_expand_more"
-        app:layout_constraintStart_toEndOf="@id/button_presets"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintTop_toTopOf="@id/button_presets"
-        android:layout_marginEnd="4dp"
-        app:layout_constraintBottom_toBottomOf="@id/button_presets" />
+	<com.google.android.material.button.MaterialButton
+		android:id="@+id/button_presets_dropdown"
+		style="@style/Widget.Kotatsu.ExploreButton.SplitEnd"
+		android:layout_width="36dp"
+		android:layout_height="52dp"
+		android:layout_marginEnd="6dp"
+		android:contentDescription="@string/source_presets"
+		android:minWidth="36dp"
+		android:paddingStart="0dp"
+		android:paddingEnd="0dp"
+		app:icon="@drawable/ic_expand_more"
+		app:iconGravity="textStart"
+		app:layout_constraintBottom_toBottomOf="@id/button_presets"
+		app:layout_constraintEnd_toStartOf="@id/guideline_center"
+		app:layout_constraintStart_toEndOf="@id/button_presets"
+		app:layout_constraintTop_toTopOf="@id/button_presets" />
+
+	<com.google.android.material.button.MaterialButton
+		android:id="@+id/button_gallery"
+		style="@style/Widget.Kotatsu.ExploreButton"
+		android:layout_width="0dp"
+		android:layout_height="wrap_content"
+		android:layout_marginStart="6dp"
+		android:text="@string/gallery"
+		app:icon="@drawable/ic_images"
+		app:layout_constraintBottom_toBottomOf="@id/button_presets"
+		app:layout_constraintEnd_toEndOf="parent"
+		app:layout_constraintStart_toEndOf="@id/guideline_center"
+		app:layout_constraintTop_toTopOf="@id/button_presets" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

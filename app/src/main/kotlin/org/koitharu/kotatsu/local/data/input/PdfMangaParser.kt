@@ -8,11 +8,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.koitharu.kotatsu.core.model.LocalMangaSource
 import org.koitharu.kotatsu.core.util.ext.URI_SCHEME_PDF
+import org.koitharu.kotatsu.core.util.ext.isHttpUrl
 import org.koitharu.kotatsu.core.util.ext.printStackTraceDebug
 import org.koitharu.kotatsu.local.domain.model.LocalManga
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaChapter
 import org.koitharu.kotatsu.parsers.model.MangaPage
+import org.koitharu.kotatsu.parsers.model.MangaTag
 import org.koitharu.kotatsu.parsers.util.longHashCode
 import org.koitharu.kotatsu.parsers.util.toTitleCase
 import java.io.File
@@ -44,11 +46,22 @@ class PdfMangaParser(private val file: File) {
 
 	suspend fun getManga(withDetails: Boolean): LocalManga = runInterruptible(Dispatchers.IO) {
 		val count = pageCountOrNull()
+		val meta = PdfMetadataReader.read(file)
+		val title = meta?.title?.takeIf { it.isNotBlank() }
+			?: file.name.removeSuffix(".pdf").removeSuffix(".PDF").replace('_', ' ').toTitleCase()
+		val publicUrl = meta?.sourceUrl?.takeIf { it.isHttpUrl() } ?: file.toUri().toString()
+		val tags = meta?.tags?.mapTo(LinkedHashSet()) { tagTitle ->
+			MangaTag(
+				title = tagTitle.toTitleCase(),
+				key = tagTitle.lowercase(),
+				source = LocalMangaSource,
+			)
+		}.orEmpty()
 		val manga = Manga(
 			id = file.absolutePath.longHashCode(),
-			title = file.name.removeSuffix(".pdf").replace('_', ' ').toTitleCase(),
+			title = title,
 			url = file.toUri().toString(),
-			publicUrl = file.toUri().toString(),
+			publicUrl = publicUrl,
 			source = LocalMangaSource,
 			coverUrl = if (count != null && count > 0) buildPageUri(0).toString() else null,
 			chapters = if (withDetails && count != null && count > 0) {
@@ -71,35 +84,16 @@ class PdfMangaParser(private val file: File) {
 			altTitles = emptySet(),
 			rating = -1f,
 			contentRating = null,
-			tags = emptySet(),
+			tags = tags,
 			state = null,
-			authors = emptySet(),
+			authors = meta?.authors.orEmpty(),
 			largeCoverUrl = null,
-			description = null,
+			description = meta?.description,
 		)
 		LocalManga(manga, file)
 	}
 
-	suspend fun getMangaInfo(): Manga? = runInterruptible(Dispatchers.IO) {
-		val count = pageCountOrNull()
-		Manga(
-			id = file.absolutePath.longHashCode(),
-			title = file.name.removeSuffix(".pdf").replace('_', ' ').toTitleCase(),
-			url = file.toUri().toString(),
-			publicUrl = file.toUri().toString(),
-			source = LocalMangaSource,
-			coverUrl = if (count != null && count > 0) buildPageUri(0).toString() else null,
-			chapters = null,
-			altTitles = emptySet(),
-			rating = -1f,
-			contentRating = null,
-			tags = emptySet(),
-			state = null,
-			authors = emptySet(),
-			largeCoverUrl = null,
-			description = null,
-		)
-	}
+	suspend fun getMangaInfo(): Manga? = getManga(withDetails = false).manga
 
 	suspend fun getPages(chapter: MangaChapter): List<MangaPage> = runInterruptible(Dispatchers.IO) {
 		val count = pageCountOrNull() ?: return@runInterruptible emptyList()

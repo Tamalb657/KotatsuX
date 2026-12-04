@@ -21,6 +21,7 @@ import org.koitharu.kotatsu.core.util.MimeTypes
 import org.koitharu.kotatsu.core.util.ext.URI_SCHEME_ZIP
 import org.koitharu.kotatsu.core.util.ext.isDirectory
 import org.koitharu.kotatsu.core.util.ext.isFileUri
+import org.koitharu.kotatsu.core.util.ext.isHttpUrl
 import org.koitharu.kotatsu.core.util.ext.isImage
 import org.koitharu.kotatsu.core.util.ext.isRegularFile
 import org.koitharu.kotatsu.core.util.ext.isZipUri
@@ -31,12 +32,15 @@ import org.koitharu.kotatsu.local.data.MangaIndex
 import org.koitharu.kotatsu.local.data.hasZipExtension
 import org.koitharu.kotatsu.local.data.isEpubArchive
 import org.koitharu.kotatsu.local.data.isPdfDocument
+import org.koitharu.kotatsu.local.data.isRarArchive
 import org.koitharu.kotatsu.local.data.isZipArchive
+import org.koitharu.kotatsu.local.data.output.ComicInfoMetadata
 import org.koitharu.kotatsu.local.data.output.LocalMangaOutput.Companion.ENTRY_NAME_INDEX
 import org.koitharu.kotatsu.local.domain.model.LocalManga
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaChapter
 import org.koitharu.kotatsu.parsers.model.MangaPage
+import org.koitharu.kotatsu.parsers.model.MangaTag
 import org.koitharu.kotatsu.parsers.util.longHashCode
 import org.koitharu.kotatsu.parsers.util.runCatchingCancellable
 import org.koitharu.kotatsu.parsers.util.toTitleCase
@@ -61,6 +65,7 @@ class LocalMangaParser(private val uri: Uri) {
 	suspend fun getManga(withDetails: Boolean): LocalManga = when {
 		rootFile.isPdfDocument -> PdfMangaParser(rootFile).getManga(withDetails)
 		rootFile.isEpubArchive -> EpubMangaParser(rootFile).getManga(withDetails)
+		rootFile.isRarArchive -> CbrMangaParser(rootFile).getManga(withDetails)
 		else -> runInterruptible(Dispatchers.IO) {
 			(uri.resolveFsAndPath()).use { (fileSystem, rootPath) ->
 			val index = MangaIndex.read(fileSystem, rootPath / ENTRY_NAME_INDEX)
@@ -95,12 +100,23 @@ class LocalMangaParser(private val uri: Uri) {
 					},
 				)
 			} else {
-				val title = rootFile.name.fileNameToTitle()
+				val comicInfo = readComicInfo(fileSystem, rootPath)
+				val title = comicInfo?.series?.takeIf { it.isNotBlank() }
+					?: comicInfo?.title?.takeIf { it.isNotBlank() }
+					?: rootFile.name.fileNameToTitle()
+				val publicUrl = comicInfo?.webUrl?.takeIf { it.isHttpUrl() } ?: rootFile.toUri().toString()
+				val tags = comicInfo?.tags?.mapTo(LinkedHashSet()) { tagTitle ->
+					MangaTag(
+						title = tagTitle.toTitleCase(),
+						key = tagTitle.lowercase(),
+						source = LocalMangaSource,
+					)
+				}.orEmpty()
 				Manga(
 					id = rootFile.absolutePath.longHashCode(),
 					title = title,
 					url = rootFile.toUri().toString(),
-					publicUrl = rootFile.toUri().toString(),
+					publicUrl = publicUrl,
 					source = LocalMangaSource,
 					coverUrl = fileSystem.findFirstImageUri(rootPath)?.toString(),
 					chapters = if (withDetails) {
@@ -134,23 +150,38 @@ class LocalMangaParser(private val uri: Uri) {
 					} else {
 						null
 					},
-					altTitles = emptySet(),
+					altTitles = comicInfo?.altTitles.orEmpty(),
 					rating = -1f,
-					contentRating = null,
-					tags = emptySet(),
+					contentRating = comicInfo?.contentRating,
+					tags = tags,
 					state = null,
-					authors = emptySet(),
+					authors = comicInfo?.authors.orEmpty(),
 					largeCoverUrl = null,
-					description = null,
+					description = comicInfo?.summary,
 				)
 			}.let { LocalManga(it, rootFile) }
 		}
 		}
 	}
 
+	private fun readComicInfo(fileSystem: FileSystem, rootPath: Path): ComicInfoMetadata.Data? = runCatchingCancellable {
+		val directPath = rootPath / ComicInfoMetadata.ENTRY_NAME
+		val target = if (fileSystem.exists(directPath)) {
+			directPath
+		} else {
+			fileSystem.list(rootPath).firstOrNull {
+				fileSystem.isRegularFile(it) && it.name.equals(ComicInfoMetadata.ENTRY_NAME, ignoreCase = true)
+			}
+		} ?: return@runCatchingCancellable null
+		fileSystem.read(target) {
+			ComicInfoMetadata.parse(readUtf8())
+		}
+	}.getOrNull()
+
 	suspend fun getMangaInfo(): Manga? = when {
 		rootFile.isPdfDocument -> PdfMangaParser(rootFile).getMangaInfo()
 		rootFile.isEpubArchive -> EpubMangaParser(rootFile).getMangaInfo()
+		rootFile.isRarArchive -> CbrMangaParser(rootFile).getMangaInfo()
 		else -> runInterruptible(Dispatchers.IO) {
 			uri.resolveFsAndPath().use { (fileSystem, rootPath) ->
 				val index = MangaIndex.read(fileSystem, rootPath / ENTRY_NAME_INDEX)
@@ -162,6 +193,7 @@ class LocalMangaParser(private val uri: Uri) {
 	suspend fun getPages(chapter: MangaChapter): List<MangaPage> = when {
 		rootFile.isPdfDocument -> PdfMangaParser(rootFile).getPages(chapter)
 		rootFile.isEpubArchive -> EpubMangaParser(rootFile).getPages(chapter)
+		rootFile.isRarArchive -> CbrMangaParser(rootFile).getPages(chapter)
 		else -> runInterruptible(Dispatchers.IO) {
 			val chapterUri = chapter.url.toUri().resolve()
 		chapterUri.resolveFsAndPath().use { (fileSystem, rootPath) ->
@@ -264,7 +296,7 @@ class LocalMangaParser(private val uri: Uri) {
 
 		@Blocking
 		fun getOrNull(file: File): LocalMangaParser? = if (
-			(file.isDirectory || file.isZipArchive || file.isPdfDocument || file.isEpubArchive) && file.canRead()
+			(file.isDirectory || file.isZipArchive || file.isRarArchive || file.isPdfDocument || file.isEpubArchive) && file.canRead()
 		) {
 			LocalMangaParser(file)
 		} else {

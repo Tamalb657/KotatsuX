@@ -1,13 +1,25 @@
 package org.koitharu.kotatsu.core.parser
 
+import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
+import androidx.core.net.toFile
 import coil3.request.CachePolicy
 import dagger.Reusable
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import org.koitharu.kotatsu.BuildConfig
 import org.koitharu.kotatsu.core.model.MangaSource
 import org.koitharu.kotatsu.core.model.UnknownMangaSource
 import org.koitharu.kotatsu.core.model.isNsfw
+import org.koitharu.kotatsu.core.util.ext.getFileDisplayName
+import org.koitharu.kotatsu.core.util.ext.isFileUri
 import org.koitharu.kotatsu.core.util.ext.isHttpUrl
+import org.koitharu.kotatsu.core.util.ext.resolveFile
+import org.koitharu.kotatsu.local.data.LocalStorageManager
+import org.koitharu.kotatsu.local.data.hasSupportedLocalArchiveExtension
+import org.koitharu.kotatsu.local.data.input.LocalMangaParser
 import org.koitharu.kotatsu.parsers.MangaLoaderContext
 import org.koitharu.kotatsu.parsers.exception.NotFoundException
 import org.koitharu.kotatsu.parsers.model.Manga
@@ -18,6 +30,7 @@ import org.koitharu.kotatsu.parsers.util.almostEquals
 import org.koitharu.kotatsu.parsers.util.ifNullOrEmpty
 import org.koitharu.kotatsu.parsers.util.levenshteinDistance
 import org.koitharu.kotatsu.parsers.util.runCatchingCancellable
+import java.io.File
 import javax.inject.Inject
 
 @Reusable
@@ -25,14 +38,79 @@ class MangaLinkResolver @Inject constructor(
 	private val repositoryFactory: MangaRepository.Factory,
 	private val dataRepository: MangaDataRepository,
 	private val context: MangaLoaderContext,
+	@ApplicationContext private val appContext: Context,
+	private val storageManager: LocalStorageManager,
 ) {
 
 	suspend fun resolve(uri: Uri): Manga {
-		return if (uri.scheme == "kotatsu" || uri.host == "kotatsu.app" || uri.host == BuildConfig.APP_LINK_HOST) {
-			resolveAppLink(uri)
-		} else {
-			resolveExternalLink(uri.toString())
+		return when {
+			uri.scheme == ContentResolver.SCHEME_FILE || uri.scheme == ContentResolver.SCHEME_CONTENT -> {
+				resolveLocalFileUri(uri)
+			}
+
+			uri.scheme == "kotatsu" || uri.host == "kotatsu.app" || uri.host == BuildConfig.APP_LINK_HOST -> {
+				resolveAppLink(uri)
+			}
+
+			else -> {
+				resolveExternalLink(uri.toString())
+			}
 		} ?: throw NotFoundException("Cannot resolve link", uri.toString())
+	}
+
+	private suspend fun resolveLocalFileUri(uri: Uri): Manga? {
+		val directFile = runInterruptible(Dispatchers.IO) {
+			if (uri.isFileUri()) {
+				runCatching { uri.toFile() }.getOrNull()
+			} else {
+				uri.resolveFile(appContext)
+			}?.takeIf { it.isFile && it.canRead() }
+		}
+		if (directFile != null) {
+			LocalMangaParser.getOrNull(directFile)?.let { parser ->
+				return parser.getManga(withDetails = true).manga
+			}
+		}
+		// Fallback for opaque content:// URIs (e.g., Telegram, Chrome Downloads) that cannot resolve to a File path
+		if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+			val cachedFile = copyContentUriToTempCache(uri) ?: return null
+			LocalMangaParser.getOrNull(cachedFile)?.let { parser ->
+				return parser.getManga(withDetails = true).manga
+			}
+		}
+		return null
+	}
+
+	private suspend fun copyContentUriToTempCache(uri: Uri): File? = runInterruptible(Dispatchers.IO) {
+		val resolver = appContext.contentResolver
+		val displayName = resolver.getFileDisplayName(uri)
+			?: uri.lastPathSegment?.substringAfterLast('/')
+			?: return@runInterruptible null
+		val safeName = if (hasSupportedLocalArchiveExtension(displayName)) {
+			displayName
+		} else {
+			val ext = when (resolver.getType(uri)?.lowercase()) {
+				"application/pdf" -> "pdf"
+				"application/epub+zip" -> "epub"
+				"application/vnd.comicbook-rar", "application/x-cbr", "application/vnd.rar", "application/x-rar-compressed" -> "cbr"
+				"application/vnd.comicbook+zip", "application/x-cbz", "application/zip" -> "cbz"
+				else -> return@runInterruptible null
+			}
+			"${displayName.substringBeforeLast('.')}.$ext"
+		}
+		val cacheDir = storageManager.getCacheSubDir(LocalStorageManager.EXTERNAL_OPEN_CACHE_DIR_NAME)
+		// Keep cache tidy by removing older temporary open-with files (keep up to 5)
+		cacheDir.listFiles()
+			?.sortedByDescending { it.lastModified() }
+			?.drop(5)
+			?.forEach { it.delete() }
+		val dest = File(cacheDir, "${uri.toString().hashCode().toUInt()}_${safeName.replace(Regex("[^A-Za-z0-9._-]"), "_")}")
+		resolver.openInputStream(uri)?.use { input ->
+			dest.outputStream().buffered().use { output ->
+				input.copyTo(output)
+			}
+		} ?: return@runInterruptible null
+		dest.takeIf { it.isFile && it.length() > 0L }
 	}
 
 	private suspend fun resolveAppLink(uri: Uri): Manga? {

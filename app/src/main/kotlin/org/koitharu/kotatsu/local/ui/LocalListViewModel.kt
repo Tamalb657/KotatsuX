@@ -129,7 +129,7 @@ class LocalListViewModel @Inject constructor(
 	}
 
 	override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-		if (key == AppSettings.KEY_LOCAL_MANGA_DIRS) {
+		if (key == AppSettings.KEY_LOCAL_MANGA_DIRS || key == AppSettings.KEY_LOCAL_MANGA_FILES) {
 			onRefresh()
 		}
 	}
@@ -154,7 +154,7 @@ class LocalListViewModel @Inject constructor(
 			icon = R.drawable.ic_empty_local,
 			textPrimary = R.string.text_local_holder_primary,
 			textSecondary = R.string.text_local_holder_secondary,
-			actionStringRes = R.string._import,
+			actionStringRes = R.string.directories,
 		)
 	}
 

@@ -133,6 +133,7 @@ class ExploreFragment :
 				Intent(requireContext(), SourcePresetListActivity::class.java),
 			)
 			R.id.button_presets_dropdown -> showPresetsPopup(v)
+			R.id.button_gallery -> router.openGallery()
 		}
 	}
 

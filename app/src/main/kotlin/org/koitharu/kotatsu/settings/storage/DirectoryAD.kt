@@ -15,7 +15,7 @@ fun directoryAD(
 
 	bind {
 		binding.textViewTitle.text = item.title ?: getString(item.titleRes)
-		binding.textViewSubtitle.textAndVisible = item.file?.absolutePath
+		binding.textViewSubtitle.textAndVisible = item.subtitle ?: item.file?.absolutePath
 		binding.imageViewIndicator.isChecked = item.isChecked
 	}
 }
